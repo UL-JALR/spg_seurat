@@ -62,6 +62,11 @@ hoxDir = file.path(plottingDir, "HOX gene expression")
 if (!dir.exists(hoxDir)) {
   dir.create(hoxDir, recursive = TRUE)}
 
+annotateDir = file.path(outdir, "Annotation")
+if (!dir.exists(annotateDir)) {
+  dir.create(annotateDir, recursive = TRUE)
+}
+
 ###Load list of spatial patterning genes
 spgfile = read.xlsx(parms$SPGlist, sheet = "SPG_Master")
 spgs = toupper(spgfile$Catalogue_gene_symbol) #Not all genes are capitalized but chicken genes are, so need to specify toupper
@@ -118,6 +123,28 @@ safeHeat = function(x) {
   lin2 = DimPlot(UM, group.by = "broad", label = TRUE)
   ggsave(file.path(plottingDir, paste0(prefix, "lineage.pdf")), lin1, width = 10, height = 10)
   ggsave(file.path(plottingDir, paste0(prefix, "lineage_broad.pdf")), lin2, width = 10, height = 10)
+  
+  #Check how many cells each sample contains per celltype, lineage, and broad lineage to decide on minimum cell # for certain comparisons
+  #Apart from having it in logs also explicitly save it in an Excel
+  countwb = createWorkbook()
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    message("====== Cell counts for ", i, " ======")
+    cellcount = UM[[]] %>%
+      group_by(sample, tissue, individual, .data[[i]]) %>%
+      summarise(nCells = n(), .groups = "drop")
+    print(cellcount, n = Inf)
+    
+    addWorksheet(countwb, i)
+    writeData(countwb, i, cellcount, withFilter = TRUE)
+    setColWidths(countwb, i, cols = 1:ncol(cellcount), widths = "auto")
+    
+  }
+  
+  saveWorkbook(countwb, file = file.path(annotateDir, paste0(prefix, "cellcounts.xlsx")), overwrite = TRUE)
+  
+  
   ###Plotting from this point onwards
   
   
@@ -994,10 +1021,10 @@ safeHeat = function(x) {
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-prefix = paste0("adult", "_")
+prefix = paste0("embryo", "_")
 seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
 markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-devstage = "adult"
+devstage = "embryo"
 #!#!#!#!#!#!#!#!#!#!#
 # 
 # ###Run function for both the embryo and adult data
