@@ -55,7 +55,7 @@ topGO_annotation: "topGO_annotation_file.txt"
 SPGlist: "SPG_genelist.xlsx"
 
 # --- Minimum number of cells for pseudobulk analyses ---
-minCells = 50 #Arbitrary value for the time being
+minCells: 50 #Arbitrary value for the time being
 
 # --- Cluster annotation ---
 
