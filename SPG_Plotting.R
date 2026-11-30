@@ -53,7 +53,7 @@ parameters = "SPG_Parameters.yaml" #
 handlers = list("bool#no" = function(x){if ( x %in% c("false", "FALSE") ) FALSE else x}, "bool#yes" = function(x){if ( x %in% c("true", "TRUE") ) TRUE else x})
 parms = yaml::yaml.load_file(parameters, handlers = handlers)
 
-###Create directories for plots made in this document (main directory should already exist from SPG_ProcessingAnnotation.R)
+###Create/define directories for plots made in this document (main directory should already exist from SPG_ProcessingAnnotation.R)
 plottingDir = file.path(outdir, "FinalPlots")
 if (!dir.exists(plottingDir)) {
   dir.create(plottingDir, recursive = TRUE)}
@@ -61,6 +61,10 @@ if (!dir.exists(plottingDir)) {
 hoxDir = file.path(plottingDir, "HOX gene expression")
 if (!dir.exists(hoxDir)) {
   dir.create(hoxDir, recursive = TRUE)}
+
+subDir = file.path(plottingDir, "Subpopulations")
+if (!dir.exists(subDir)) {
+  dir.create(subDir, recursive = TRUE)}
 
 annotateDir = file.path(outdir, "Annotation")
 if (!dir.exists(annotateDir)) {
@@ -1019,6 +1023,10 @@ safeHeat = function(x) {
   
   for(i in c("celltype", "lineage", "broad")) {
     
+    #Create result directories
+    resDir = file.path(subDir, paste0(prefix, i))
+    dir.create(resDir, recursive = TRUE, showWarnings = FALSE)
+    
     #Aggregating by specific populations
     message(">>> Currently aggregating by ", i)
     popmeta = UM[[]] %>%
@@ -1123,6 +1131,161 @@ safeHeat = function(x) {
     ggsave(file.path(plottingDir, paste0(prefix, "within_devstage_postdelta_", i, ".pdf")), plotdeltaplot, width = 10, height = 6)
     
     
+    #Calculating log2FCs and CPMs
+    message(">>> Calculating log2FCs and CPMs for ", i)
+    
+    #CPMs
+    popbulkCPM = sweep(popbulk, MARGIN = 2, STATS = colSums(popbulk), FUN = "/") * 1e6
+    saveRDS(popbulkCPM, file = file.path(outdir, "SeuratOBJs", paste0(prefix, "aggregated_cpm_", i, ".rds")))
+    
+    #Log2FCs
+    popgeneFC = list()
+    
+    for(j in seq_len(nrow(poppairs))) {
+      
+      ant = poppairs$group.ant[j]
+      post = poppairs$group.post[j]
+      
+      popgeneFC[[j]] = data.frame(
+        gene = rownames(popbulkCPM),
+        population = poppairs$population[j],
+        group.ant = ant,
+        group.post = post,
+        sample.ant = poppairs$sample.ant[j],
+        sample.post = poppairs$sample.post[j],
+        comparison = poppairs$comparison[j],
+        CPM.ant = popbulkCPM[, ant],
+        CPM.post = popbulkCPM[, post],
+        log2FC = log2((popbulkCPM[, post] + 1) / (popbulkCPM[, ant] + 1)),
+        row.names = NULL
+      )
+      
+    }
+    
+    popgeneFC = bind_rows(popgeneFC)
+    popgeneFC$devstage = devstage
+    popgeneFC$resolution = i
+    popgeneFC$contrast = paste(popgeneFC$sample.ant, popgeneFC$sample.post, sep = " -> ")
+    
+    #Save it
+    saveRDS(popgeneFC, file = file.path(outdir, "SeuratOBJs", paste0(prefix, "geneFC_", i, ".rds")))
+    
+    #Create subsets
+    popspgFC = popgeneFC %>% filter(gene %in% spgs)
+    pophoxFC = popgeneFC %>% filter(gene %in% HOXgenes)
+    popspgnohoxFC = popspgFC %>% filter(!gene %in% HOXgenes)
+    pophoxFC$paralog = as.numeric(sub("^HOX[A-D]", "", pophoxFC$gene))
+    pophoxFC$cluster = substr(pophoxFC$gene, 4, 4)
+    pophoxFCexpressed = pophoxFC %>% filter(CPM.ant > 0 | CPM.post > 0)
+    
+    #Get population specific collinearity
+    popcollinearity = pophoxFCexpressed %>%
+      group_by(population, comparison, contrast) %>%
+      summarise(
+        nGenes = n(),
+        rho = if(n_distinct(paralog) > 1 && n_distinct(log2FC) > 1) {
+          cor(paralog, log2FC, method = "spearman")} else NA_real_,
+        slope = if(n_distinct(paralog) > 1) {
+          unname(coef(lm(log2FC ~ paralog))[2])
+        } else NA_real_,
+        .groups = "drop"
+      )
+    
+    popcollinearity$devstage = devstage
+    popcollinearity$resolution = i
+    
+    #Save it
+    saveRDS(popcollinearity, file = file.path(outdir, "SeuratOBJs", paste0(prefix, "collinearity_", i, ".rds")))
+    
+    
+    #Create plots
+    message(">>> Plotting population-specific HOX expression plots for ", i)
+    
+    for(p in unique(pophoxFC$population)){
+      
+      message("Plotting ", p)
+      
+      #Creating directories per subpopulation
+      safeName = gsub("[^A-Za-z0-9_-]+", "_", p)
+      popDir = file.path(resDir, safeName)
+      dir.create(popDir, recursive = TRUE, showWarnings = FALSE)
+      
+      #Subset
+      pophoxSub = pophoxFC %>% filter(population == p)
+      pophoxSub$gene = factor(pophoxSub$gene, levels = rev(HOXgenes))
+      pophoxSubExpressed = pophoxSub %>% filter(CPM.ant > 0 | CPM.post > 0)
+      
+      #Heatmap
+      popl2fcheat = ggplot(pophoxSubExpressed,
+                           aes(x = contrast, y = gene, fill = log2FC)) +
+        geom_tile(
+          colour = "white", linewidth = 0.2) +
+        facet_grid(
+          . ~ comparison,
+          scales = "free_x",
+          space = "free_x"
+        ) +
+        scale_fill_gradient2(
+          low = "#001158",
+          mid = "white",
+          high = "#AD002A",
+          midpoint = 0
+        ) +
+        labs(
+          x = NULL,
+          y = NULL,
+          fill = "log2FC",
+          title = paste0("Positional HOX expression in ", devstage, " tissue")
+        ) + 
+        theme_classic() +
+        RotatedAxis()
+      
+      ggsave(file.path(popDir, paste0(prefix, "log2fc_hox_heatmap.pdf")), popl2fcheat, width = 4, height = 6)
+      
+      
+      #Collinearity scatterplots
+      if(nrow(pophoxSubExpressed) > 0) {
+        
+        popcoltest = ggplot(pophoxSubExpressed,
+                            aes(x = paralog, y = log2FC)) +
+          geom_hline(
+            yintercept = 0,
+            linetype = "dashed",
+            color = "grey30"
+          ) +
+          geom_point(
+            aes(
+              colour = cluster), 
+            size = 3
+          ) +
+          geom_smooth(
+            method = "lm",
+            formula = y ~ x,
+            se = FALSE,
+            color = "black"
+          ) +
+          facet_wrap(
+            ~comparison + contrast,
+            ncol = max(table(unique(
+              pophoxSubExpressed[, c("comparison", "contrast")]
+            )$comparison))) +
+          scale_x_continuous(breaks = 1:13) +
+          labs(
+            x = "HOX paralog",
+            y = "Posterior / anterior log2FC",
+            color = "HOX cluster",
+            title = paste0("HOX collinearity in ", devstage),
+            subtitle = p) +
+          theme_classic()
+        
+        ggsave(file.path(popDir, paste0(prefix, "collinearity.pdf")), popcoltest, width = 8, height = 10)
+          
+        
+      }
+      
+    }
+    
+    
   }
 
 
@@ -1133,10 +1296,10 @@ safeHeat = function(x) {
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-prefix = paste0("embryo", "_")
+prefix = paste0("adult", "_")
 seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
 markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-devstage = "embryo"
+devstage = "adult"
 #!#!#!#!#!#!#!#!#!#!#
 # 
 # ###Run function for both the embryo and adult data
