@@ -1244,6 +1244,7 @@ safeHeat = function(x) {
       
       
       #Collinearity scatterplots
+      message(">>> Creating collinearity plots for ", i)
       if(nrow(pophoxSubExpressed) > 0) {
         
         popcoltest = ggplot(pophoxSubExpressed,
@@ -1286,6 +1287,7 @@ safeHeat = function(x) {
     }
     
     #Absolute posteriority plots
+    message(">>> Creating absolute posteriority plots for ", i)
     plotpost = poppost
     
     if(i == "celltype") {
@@ -1325,6 +1327,58 @@ safeHeat = function(x) {
     
     ggsave(file.path(resDir, paste0(prefix, "absolute_posteriority.pdf")), abspostplot, width = 14, height = 8)
     
+    
+    #Collinearity metrics
+    message(">>> Plotting collinearity metrics for ", i)
+    
+    plotcol = popcollinearity
+    if(i == "celltype") {
+      plotcol$population = factor(
+        plotcol$population, levels = rev(unname(annLookup[order(as.numeric(names(annLookup)))]))
+      )
+    }
+    
+    for(m in c("rho", "slope")) {
+      
+      if(m == "rho") {
+        xlabel = "Spearman rho"
+      } else { 
+        xlabel = "log2FC slope per HOX paralog"}
+      
+      colmetricplot = ggplot(plotcol,
+                             aes(x = .data[[m]], y = population)) +
+        geom_vline(
+          xintercept = 0,
+          linetype = "dashed",
+          color = "grey30"
+        ) +
+        geom_point(
+          position = position_jitter(width = 0, height = 0.1),
+          size = 2.5
+        ) +
+        facet_wrap(
+          ~comparison, scales = "free_y"
+        ) +
+        labs(
+          title = paste0("HOX collinearity in ", devstage),
+          subtitle = paste0("Based on separating cell populations by", i),
+          x = xlabel,
+          y = NULL
+        ) +
+        theme_bw()
+      
+      if(m == "rho") {
+        colmetricplot = colmetricplot +
+          scale_x_continuous(
+            limits = c(-1, 1),
+            breaks = seq(-1, 1, by = 0.5)
+          )
+      }
+      
+      ggsave(file.path(resDir, paste0(prefix, "collinearity_", m, ".pdf")), colmetricplot, width = 10, height = 6)
+      
+    }
+    
   }
 
 
@@ -1335,10 +1389,10 @@ safeHeat = function(x) {
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-prefix = paste0("adult", "_")
+prefix = paste0("embryo", "_")
 seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
 markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-devstage = "adult"
+devstage = "embryo"
 #!#!#!#!#!#!#!#!#!#!#
 # 
 # ###Run function for both the embryo and adult data
