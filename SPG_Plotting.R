@@ -35,7 +35,7 @@ set.seed(777)
 
 
 ###Setting script settings -- Turn on if not on MacOS device
-plan("multicore", workers = 12)
+#plan("multicore", workers = 12)
 
 
 ###Specify usage
@@ -44,10 +44,10 @@ message("WARNING: Note that the number of annotated clusters in SPG_Parameters.y
 #Sys.sleep(15) #Pause to allow user to read warning if running live
 
 ###Deal arguments
-args = commandArgs(T)
+#args = commandArgs(T)
 
-outdir = args[1] #"../output" #
-parameters = args[2] #"SPG_Parameters.yaml" #
+outdir = "../output" #
+parameters = "SPG_Parameters.yaml" #
 
 ###Loading parameters
 handlers = list("bool#no" = function(x){if ( x %in% c("false", "FALSE") ) FALSE else x}, "bool#yes" = function(x){if ( x %in% c("true", "TRUE") ) TRUE else x})
@@ -79,7 +79,7 @@ safeHeat = function(x) {
 }
 
 ###Defining full devstage specific plotting function to be applied to both embryo and adult data
-plotfunc = function(devstage) {
+#plotfunc = function(devstage) {
   
   #Define prefix
   prefix = paste0(devstage, "_")
@@ -960,30 +960,30 @@ plotfunc = function(devstage) {
 
 
   
-}
+#}
 
 
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-#prefix = paste0("adult", "_")
-#seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
-#markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-#devstage = "adult"
+prefix = paste0("adult", "_")
+seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
+markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
+devstage = "adult"
 #!#!#!#!#!#!#!#!#!#!#
-
-###Run function for both the embryo and adult data
-for(i in c("embryo", "adult")) {
-
-  prefix = paste0(i, "_")
-  seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
-  markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-
-  if(file.exists(seurat) && file.exists(markers)) {
-    plotfunc(i)
-  }
-
-}
+# 
+# ###Run function for both the embryo and adult data
+# for(i in c("embryo", "adult")) {
+# 
+#   prefix = paste0(i, "_")
+#   seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
+#   markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
+# 
+#   if(file.exists(seurat) && file.exists(markers)) {
+#     plotfunc(i)
+#   }
+# 
+# }
 
 
 
