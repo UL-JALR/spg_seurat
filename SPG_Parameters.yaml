@@ -49,91 +49,167 @@ printer:
   list: TRUE
 
 # --- File sourced from ENSEMBL containg GO terms for topGO package cluster annotation ---
-topGO_annotation: "scripts/topGO_annotation_file.txt" 
+topGO_annotation: "topGO_annotation_file.txt" 
 
 # --- File sourced from Michael Richardson at the IBL, spatial patterning gene list ---
-SPGlist: "scripts/SPG_genelist.xlsx"
+SPGlist: "SPG_genelist.xlsx"
 
 # --- Cluster annotation ---
 
 adult_annotation:
   clus0:
     name: "Basal keratinocytes"
+    lineage: "Basal epithelium"
+    broad_lineage: "Epithelial"
   clus1:
     name: "Skeletal muscle (structural)"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus2:
     name: "Fibroblasts"
+    lineage: "Fibroblasts"
+    broad_lineage: "Mesenchymal"
   clus3:
     name: "Differentiated keratinocytes"
+    lineage: "Differentiated epithelium"
+    broad_lineage: "Epithelial"
   clus4:
     name: "Endothelial cells"
+    lineage: "Endothelial"
+    broad_lineage: "Endothelial"
   clus5:
     name: "Uropygial gland epithelium"
+    lineage: "Glandular epithelium"
+    broad_lineage: "Epithelial"
   clus6:
     name: "Vascular smooth muscle"
+    lineage: "Vascular smooth muscle"
+    broad_lineage: "Mesenchymal"
   clus7:
     name: "Lipogenic gland cells"
+    lineage: "Lipogenic gland"
+    broad_lineage: "Epithelial"
   clus8:
     name: "Macrophages / APCs"
+    lineage: "Myeloid"
+    broad_lineage: "Immune"
   clus9:
     name: "Pericytes"
+    lineage: "Pericytes"
+    broad_lineage: "Mesenchymal"
   clus10:
     name: "Erythrocytes"
+    lineage: "Erythroid"
+    broad_lineage: "Erythroid"
   clus11:
     name: "Skeletal muscle (fast)"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus12:
     name: "Skeletal muscle (slow)"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus13:
     name: "T / NK cells"
+    lineage: "Lymphoid"
+    broad_lineage: "Immune"
   clus14:
     name: "Keratinized epithelial cells"
+    lineage: "Differentiated epithelium"
+    broad_lineage: "Epithelial"
   clus15:
     name: "Skeletal muscle (fast)"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus16:
     name: "Adipocytes"
+    lineage: "Adipocytes"
+    broad_lineage: "Mesenchymal"
   clus17:
     name: "Muscle satellite cells"
+    lineage: "Myogenic progenitors"
+    broad_lineage: "Myogenic"
   clus18:
     name: "Basal epithelial progenitors"
+    lineage: "Basal epithelium"
+    broad_lineage: "Epithelial"
   clus19:
     name: "Skeletal muscle (fast)"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus20:
     name: "Differentiated keratinocytes"
+    lineage: "Differentiated epithelium"
+    broad_lineage: "Epithelial"
   clus21:
     name: "Thrombocytes"
+    lineage: "Thrombocytes"
+    broad_lineage: "Thrombocytes"
 
 
 embryo_annotation:
   clus0:
     name: "Limb mesenchyme"
+    lineage: "Limb mesenchyme"
+    broad_lineage: "Mesenchymal"
   clus1:
     name: "Distal limb mesenchyme"
+    lineage: "Distal limb mesenchyme"
+    broad_lineage: "Mesenchymal"
   clus2:
     name: "Chondrogenic mesenchyme"
+    lineage: "Chondrogenic mesenchyme"
+    broad_lineage: "Mesenchymal"
   clus3:
     name: "Proliferating cells"
+    lineage: "Unassigned"
+    broad_lineage: "Unassigned"
   clus4:
     name: "Basal epidermal cells"
+    lineage: "Basal epithelium"
+    broad_lineage: "Epithelial"
   clus5:
     name: "Myogenic progenitors"
+    lineage: "Myogenic progenitors"
+    broad_lineage: "Myogenic"
   clus6:
     name: "Mesenchymal fibroblasts"
+    lineage: "Fibroblasts"
+    broad_lineage: "Mesenchymal"
   clus7:
     name: "Endothelial cells"
+    lineage: "Endothelial"
+    broad_lineage: "Endothelial"
   clus8:
     name: "Differentiating neurons"
+    lineage: "Differentiating neurons"
+    broad_lineage: "Neural"
   clus9:
     name: "Neural progenitors"
+    lineage: "Neural progenitors"
+    broad_lineage: "Neural"
   clus10:
     name: "Peripheral neurons"
+    lineage: "Peripheral neurons"
+    broad_lineage: "Neural"
   clus11:
     name: "Erythrocytes"
+    lineage: "Erythroid"
+    broad_lineage: "Erythroid"
   clus12:
     name: "Differentiated epithelium"
+    lineage: "Differentiated epithelium"
+    broad_lineage: "Epithelial"
   clus13:
     name: "Developing skeletal muscle"
+    lineage: "Skeletal muscle"
+    broad_lineage: "Myogenic"
   clus14:
     name: "Motor neurons"
+    lineage: "Motor neurons"
+    broad_lineage: "Neural"
   clus15:
     name: "Macrophages / myeloid cells"
+    lineage: "Myeloid"
+    broad_lineage: "Immune"
 

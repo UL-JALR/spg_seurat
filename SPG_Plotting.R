@@ -97,12 +97,27 @@ safeHeat = function(x) {
     clusterN = sub("^clus", "", x)
     paste(clusterN, anno[[x]]$name)})
   
-  annLookup = setNames(annLabels, sub("^clus", "", names(anno))) #Create lookup vector
+  annLookup = setNames(annLabels, sub("^clus", "", names(anno))) #Create celltype lookup vector
+  linLookup = setNames( #Create lineage lookup vector
+    sapply(anno, function(x) x$lineage),
+    sub("^clus", "", names(anno)))
+  broadLookup = setNames( #Create broad lineage lookup vector
+    sapply(anno, function(x) x$broad_lineage),
+    sub("^clus", "", names(anno)))
+  UM$lineage = unname(linLookup[as.character(UM$seurat_clusters)])
+  UM$broad = unname(broadLookup[as.character(UM$seurat_clusters)])
+  UM[["celltype"]] = Idents(UM)
   
   print(parms[[paste0(prefix, "annotation")]]) #Check because changes to parameter file were not showing up for all plots
+  print(table(UM$celltype, UM$lineage, useNA = "ifany")) #Check for potential mistakes in assigning celltype lineages
+  print(table(UM$celltype, UM$broad, useNA = "ifany")) #Same check for broader lineages
+  print(table(UM$lineage, UM$broad, useNA = "ifany")) #Check that all lineages have a broad lineage assignment
   
-  
-  
+  #Create and save plots to check that assigned lineages behave as expected, raster=TRUE not disabled since this is mainly a check
+  lin1 = DimPlot(UM, group.by = "lineage", label = TRUE)
+  lin2 = DimPlot(UM, group.by = "broad", label = TRUE)
+  ggsave(file.path(plottingDir, paste0(prefix, "lineage.pdf")), lin1, width = 10, height = 10)
+  ggsave(file.path(plottingDir, paste0(prefix, "lineage_broad.pdf")), lin2, width = 10, height = 10)
   ###Plotting from this point onwards
   
   
@@ -111,7 +126,6 @@ safeHeat = function(x) {
   message("====== Creating Z-scaled HOX heatmap for ", devstage," ======")
   
   #Determining average expression
-  UM[["celltype"]] = Idents(UM)
   avg = AverageExpression(UM, group.by = "celltype")
   
   #Creating object to make plotting easier
@@ -926,6 +940,7 @@ safeHeat = function(x) {
   hoxFC$cluster = substr(hoxFC$gene, 4, 4)
   hoxFCexpressed = hoxFC %>% filter(CPM.ant > 0 | CPM.post > 0)
   
+  #Plot collinearity check
   coltest = ggplot(hoxFCexpressed, aes(x = paralog, y = log2FC)) +
     geom_hline(
       yintercept = 0,
@@ -952,6 +967,19 @@ safeHeat = function(x) {
     theme_classic()
     
   ggsave(file.path(plottingDir, paste0(prefix, "collinearity.pdf")), coltest, width = 10, height = 8)
+  
+  #Save collinearity numerical data for future comparisons
+  colnum = hoxFCexpressed %>%
+    group_by(comparison, contrast) %>%
+    summarise(
+      nGenes = n(),
+      rho = cor(paralog, log2FC, method = "spearman"),
+      slope = unname(coef(lm(log2FC ~ paralog))[2]),
+      .groups = "drop"
+    )
+  colnum$devstage = devstage
+  
+  saveRDS(colnum, file = file.path(outdir, "SeuratOBJs", paste0(prefix, "colnum.rds"))) #Save for future  interdevstage comparisons
 
 
 
