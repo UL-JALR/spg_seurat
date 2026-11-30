@@ -808,7 +808,7 @@ safeHeat = function(x) {
 
 
 
-  ########### POSTERIORITY SCORING
+  ########### TISSUE LEVEL POSTERIORITY CHECKS
   message("====== Creating posteriority scoring and collinearity testing for ", devstage, " ======")
   
   ##Set comparisons
@@ -1009,9 +1009,121 @@ safeHeat = function(x) {
   saveRDS(colnum, file = file.path(outdir, "SeuratOBJs", paste0(prefix, "colnum.rds"))) #Save for future  interdevstage comparisons
 
 
-
-
   ###########
+  
+  
+  
+  ########### POPULATION SPECIFIC ANALYSES
+  message("====== Performing population specific pseudobulked analyses for ", devstage, " samples ======")
+  minCells = parms$minCells #Get min cells for pseudos from parms
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    #Aggregating by specific populations
+    message(">>> Currently aggregating by ", i)
+    popmeta = UM[[]] %>%
+      mutate(population = as.character(.data[[i]])) %>%
+      group_by(sample, tissue, individual, population) %>%
+      summarise(nCells = n(), .groups = "drop") %>%
+      filter(nCells >= minCells, population != "Unassigned")
+    popmeta$group = paste0("pb", seq_len(nrow(popmeta)))
+    
+    cellgroup = UM[[]] %>%
+      mutate(population = as.character(.data[[i]])) %>%
+      left_join(popmeta, by = c("sample", "tissue", "individual", "population"))
+    UM$pbgroup = cellgroup$group
+    
+    popbulk = AggregateExpression(object = UM, assays = "RNA", group.by = "pbgroup", return.seurat = FALSE)$RNA
+    popbulk = popbulk[, popmeta$group, drop = FALSE]
+    
+    #Failsafe
+    stopifnot(identical(colnames(popbulk), popmeta$group))
+    
+    #Save aggregated objects and their metadata
+    saveRDS(popbulk, file = file.path(outdir, "SeuratOBJs", paste0(prefix, i, "_aggregated.rds")))
+    saveRDS(popmeta, file = file.path(outdir, "SeuratOBJs", paste0(prefix, i, "_metadata.rds")))
+    
+    
+    #Perform posteriority scoring
+    message(">>> Currently posteriority scoring ", i)
+    hoxpopbulk = popbulk[HOXgenes, , drop = FALSE]
+    paralog = as.numeric(sub("^HOX[A-D]", "", rownames(hoxpopbulk)))
+    
+    poppost = popmeta
+    poppost$totalHOX = colSums(hoxpopbulk)
+    poppost$detectedHOX = colSums(hoxpopbulk > 0)
+    poppost$posteriority = colSums(hoxpopbulk * paralog) / poppost$totalHOX
+    poppost$posteriority[poppost$totalHOX == 0] = NA_real_
+    poppost$devstage = devstage
+    poppost$resolution = i
+    
+    #Save it
+    saveRDS(poppost, file = file.path(outdir, "SeuratOBJs", paste0(prefix, i, "_posteriority.rds")))
+    
+    
+    #Define comparisons
+    poppairs = list()
+    
+    for(c in names(comparison)) {
+      
+      anterior = popmeta %>% filter(tissue == comparison[[c]][1])
+      posterior = popmeta %>% filter(tissue == comparison[[c]][2])
+      
+      if(devstage == "adult") {
+        pairs = inner_join(anterior, posterior, by = c("individual", "population"), suffix = c(".ant", ".post"))
+      } else if(devstage == "embryo") {
+        pairs = inner_join(anterior, posterior, by = "population", suffix = c(".ant", ".post"))
+      }
+      
+      pairs$comparison = rep(c, nrow(pairs))
+      poppairs[[c]] = pairs
+      
+    }
+    
+    poppairs = bind_rows(poppairs)
+    print(table(poppairs$population, poppairs$comparison))
+    
+    
+    #Calculate posteriority delta
+    message(">>> Calculating posteriority deltas and plotting them for both tissue types for ", i)
+    popscore = setNames(poppost$posteriority, poppost$group)
+    popdelta = poppairs
+    popdelta$p.ant = popscore[popdelta$group.ant]
+    popdelta$p.post = popscore[popdelta$group.post]
+    popdelta$delta = popdelta$p.post - popdelta$p.ant
+    popdelta$devstage = devstage
+    popdelta$resolution = i
+    
+    #Save it
+    saveRDS(popdelta, file = file.path(outdir, "SeuratOBJs", paste0(prefix, i, "_deltapost.rds")))
+    
+    #Plot deltas and save plots
+    plotdelta = popdelta
+    
+    if(i == "celltype") {
+      plotdelta$population = factor(plotdelta$population, levels = rev(unname(annLookup[order(as.numeric(names(annLookup)))])))
+    }
+    
+    plotdeltaplot = ggplot(plotdelta,
+                           aes(x = delta, y = population)) +
+      geom_vline(
+        xintercept = 0, 
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        position = position_jitter(width = 0, height = 0.1),
+        size = 2.5) +
+      facet_wrap(~comparison, scales = "free_y") +
+      labs(
+        title = paste0("Positional HOX posteriority in ", devstage),
+        x = "Posteriority score delta",
+        y = NULL) +
+      theme_bw()
+    
+    ggsave(file.path(plottingDir, paste0(prefix, "within_devstage_postdelta_", i, ".pdf")), plotdeltaplot, width = 10, height = 6)
+    
+    
+  }
 
 
   
