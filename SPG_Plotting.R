@@ -1285,6 +1285,45 @@ safeHeat = function(x) {
       
     }
     
+    #Absolute posteriority plots
+    plotpost = poppost
+    
+    if(i == "celltype") {
+      plotpost$population = factor(
+        plotpost$population, levels = rev(unname(annLookup[order(as.numeric(names(annLookup)))]))
+      )
+    }
+    if(devstage == "adult") {
+      tissueOrder = c("Neck", "Bicep", "LowBack", "Thigh", "Uropygium")
+    } else if(devstage == "embryo") {
+      tissueOrder = c("EmbUpper", "EmbFore", "EmbLower", "EmbHind")
+    }
+    
+    plotpost$tissue = factor(plotpost$tissue, levels = tissueOrder)
+    
+    abspostplot = ggplot(plotpost,
+                         aes(x = posteriority, y = population)) +
+      geom_point(
+        aes(color = tissue),
+        position = position_jitter(width = 0, height = 0.1),
+        size = 2.5
+      ) +
+      facet_wrap(
+        ~tissue, nrow = 1) +
+      scale_x_continuous(
+        limits = c(1,13),
+        breaks = c(1,4,7,10,13)
+      ) +
+      labs(
+        title = paste0("Absolute HOX posteriority in ", devstage),
+        subtitle = paste0("Based on separating cell populations by", i),
+        x = "Weighted HOX posteriority",
+        y = NULL
+      ) + 
+      theme_bw() +
+      theme(legend.position = "none")
+    
+    ggsave(file.path(resDir, paste0(prefix, "absolute_posteriority.pdf")), abspostplot, width = 14, height = 8)
     
   }
 
