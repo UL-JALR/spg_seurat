@@ -58,6 +58,10 @@ plottingDir = file.path(outdir, "FinalPlots")
 if (!dir.exists(plottingDir)) {
   dir.create(plottingDir, recursive = TRUE)}
 
+withinDir = file.path(plottingDir, "WithinStage")
+if (!dir.exists(withinDir)) {
+  dir.create(withinDir, recursive = TRUE)}
+
 hoxDir = file.path(plottingDir, "HOX gene expression")
 if (!dir.exists(hoxDir)) {
   dir.create(hoxDir, recursive = TRUE)}
@@ -125,8 +129,8 @@ safeHeat = function(x) {
   #Create and save plots to check that assigned lineages behave as expected, raster=TRUE not disabled since this is mainly a check
   lin1 = DimPlot(UM, group.by = "lineage", label = TRUE)
   lin2 = DimPlot(UM, group.by = "broad", label = TRUE)
-  ggsave(file.path(plottingDir, paste0(prefix, "lineage.pdf")), lin1, width = 10, height = 10)
-  ggsave(file.path(plottingDir, paste0(prefix, "lineage_broad.pdf")), lin2, width = 10, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "lineage.pdf")), lin1, width = 10, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "lineage_broad.pdf")), lin2, width = 10, height = 10)
   
   #Check how many cells each sample contains per celltype, lineage, and broad lineage to decide on minimum cell # for certain comparisons
   #Apart from having it in logs also explicitly save it in an Excel
@@ -189,7 +193,7 @@ safeHeat = function(x) {
                   cluster_cols = FALSE,
                   silent = TRUE)
   
-  ggsave(file.path(plottingDir, paste0(prefix, "HOX_Heatmap.pdf")), heat, width = 6, height = 8)
+  ggsave(file.path(withinDir, paste0(prefix, "HOX_Heatmap.pdf")), heat, width = 6, height = 8)
   ###########
   
   
@@ -224,7 +228,7 @@ safeHeat = function(x) {
     theme_classic() +
     RotatedAxis()
   
-  ggsave(file.path(plottingDir, paste0(prefix, "Cluster_Correlations.pdf")), corHeat, width = 14, height = 12)
+  ggsave(file.path(withinDir, paste0(prefix, "Cluster_Correlations.pdf")), corHeat, width = 14, height = 12)
   ###########
   
   
@@ -247,8 +251,8 @@ safeHeat = function(x) {
   dimSamp = DimPlot(UM, reduction = "umap", group.by = "sample", raster = FALSE)
   dimTiss = DimPlot(UM, reduction = "umap", group.by = "tissue", cols = tissueCols, raster = FALSE)
   
-  ggsave(file.path(plottingDir, paste0(prefix, "sample_UMAP.pdf")), dimSamp, width = 14, height = 10)
-  ggsave(file.path(plottingDir, paste0(prefix, "tissue_UMAP.pdf")), dimTiss, width = 14, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "sample_UMAP.pdf")), dimSamp, width = 14, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "tissue_UMAP.pdf")), dimTiss, width = 14, height = 10)
   
   ##Full UMAPs
   #Coordinate extraction for labels
@@ -306,7 +310,7 @@ safeHeat = function(x) {
       color = "Celltype") +
     theme_classic()
   
-  ggsave(file.path(plottingDir, paste0(prefix, "annotated_UMAP.pdf")), Ufull, width = 14, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "annotated_UMAP.pdf")), Ufull, width = 14, height = 10)
   
   
   
@@ -332,7 +336,7 @@ safeHeat = function(x) {
     
     combed = (empty + grouped) / (reference + relative)
     
-    ggsave(file.path(plottingDir, paste0(prefix, i, ".sample_UMAP.pdf")), combed, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, i, ".sample_UMAP.pdf")), combed, width = 24, height = 16)
   }
   
   ###Also creating UMAPs specifically to check integration quality -- for i in 1 just because i do not know if i use these object names already
@@ -350,12 +354,12 @@ safeHeat = function(x) {
     
     cycle = DimPlot(UM, group.by = "Phase", alpha = 0.3, raster = FALSE) #Added this to assess whether cell cycle stage was properly regressed out also, not strictly integration assessment
     
-    ggsave(file.path(plottingDir, paste0(prefix, "integration.sample_UMAP.pdf")), sample, width = 24, height = 16)
-    ggsave(file.path(plottingDir, paste0(prefix, "integration.tissue_UMAP.pdf")), tissue, width = 24, height = 16)
-    ggsave(file.path(plottingDir, paste0(prefix, "integration.protocol_UMAP.pdf")), protocol, width = 24, height = 16)
-    ggsave(file.path(plottingDir, paste0(prefix, "integration.individual_UMAP.pdf")), individual, width = 24, height = 16)
-    ggsave(file.path(plottingDir, paste0(prefix, "integration.celltype_UMAP.pdf")), celltype, width = 24, height = 16)
-    ggsave(file.path(plottingDir, paste0(prefix, "cell_cycle_stage_UMAP.pdf")), cycle, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "integration.sample_UMAP.pdf")), sample, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "integration.tissue_UMAP.pdf")), tissue, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "integration.protocol_UMAP.pdf")), protocol, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "integration.individual_UMAP.pdf")), individual, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "integration.celltype_UMAP.pdf")), celltype, width = 24, height = 16)
+    ggsave(file.path(withinDir, paste0(prefix, "cell_cycle_stage_UMAP.pdf")), cycle, width = 24, height = 16)
     
   }
   ###########
@@ -644,8 +648,8 @@ safeHeat = function(x) {
     RotatedAxis()
   
   #Saving dotplots
-  ggsave(file.path(plottingDir, paste0(prefix, "HOX_dotplot_ForeHindMuscle.pdf")), tb, width = 14, height = 10)
-  ggsave(file.path(plottingDir, paste0(prefix, "HOX_dotplot_UpperLowerSkin.pdf")), ul, width = 20, height = 14)
+  ggsave(file.path(withinDir, paste0(prefix, "HOX_dotplot_ForeHindMuscle.pdf")), tb, width = 14, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "HOX_dotplot_UpperLowerSkin.pdf")), ul, width = 20, height = 14)
   ###########
   
   
@@ -738,12 +742,12 @@ safeHeat = function(x) {
       y = "Paralog expression")
   
   #Saving barplots
-  ggsave(file.path(plottingDir, paste0(prefix, "profilesHOXparalogs_GENE.pdf")), barplot, width = 8, height = 6)
-  ggsave(file.path(plottingDir, paste0(prefix, "profilesHOXparalogs_TISSUE.pdf")), barplot2, width = 8, height = 6)
-  ggsave(file.path(plottingDir, paste0(prefix, "relativeHOXparalogs_GENE.pdf")), relaplot, width = 8, height = 6)
-  ggsave(file.path(plottingDir, paste0(prefix, "relativeHOXparalogs_TISSUE.pdf")), relaplot2, width = 7, height = 4)
-  ggsave(file.path(plottingDir, paste0(prefix, "dodgedHOXparalogs_GENE.pdf")), dodgeplot, width = 8, height = 6)
-  ggsave(file.path(plottingDir, paste0(prefix, "dodgedHOXparalogs_TISSUE.pdf")), dodgeplot2, width = 8, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "profilesHOXparalogs_GENE.pdf")), barplot, width = 8, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "profilesHOXparalogs_TISSUE.pdf")), barplot2, width = 8, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "relativeHOXparalogs_GENE.pdf")), relaplot, width = 8, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "relativeHOXparalogs_TISSUE.pdf")), relaplot2, width = 7, height = 4)
+  ggsave(file.path(withinDir, paste0(prefix, "dodgedHOXparalogs_GENE.pdf")), dodgeplot, width = 8, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "dodgedHOXparalogs_TISSUE.pdf")), dodgeplot2, width = 8, height = 6)
   ###########
   
   
@@ -768,7 +772,7 @@ safeHeat = function(x) {
     theme_minimal() +
     RotatedAxis()
   
-  ggsave(file.path(plottingDir, paste0(prefix, "HOX.profiles.pdf")), prof, width = 18, height = 10)
+  ggsave(file.path(withinDir, paste0(prefix, "HOX.profiles.pdf")), prof, width = 18, height = 10)
   ###########
   
   
@@ -806,8 +810,8 @@ safeHeat = function(x) {
                      silent = TRUE)
   
   #Saving heatmaps
-  ggsave(file.path(plottingDir, paste0(prefix, "byTissue_Heatmap.pdf")), tisHeat, width = 8, height = 4)
-  ggsave(file.path(plottingDir, paste0(prefix, "byGene_Heatmap.pdf")), geneHeat, width = 8, height = 4)
+  ggsave(file.path(withinDir, paste0(prefix, "byTissue_Heatmap.pdf")), tisHeat, width = 8, height = 4)
+  ggsave(file.path(withinDir, paste0(prefix, "byGene_Heatmap.pdf")), geneHeat, width = 8, height = 4)
   ###########
 
 
@@ -895,7 +899,7 @@ safeHeat = function(x) {
     ) +
     theme_bw()
   
-  ggsave(file.path(plottingDir, paste0(prefix, "within_devstage_postdelta.pdf")), monodeltaplot, width = 6, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "within_devstage_postdelta.pdf")), monodeltaplot, width = 6, height = 6)
   
   
   
@@ -962,7 +966,7 @@ safeHeat = function(x) {
     theme_classic() +
     RotatedAxis()
   
-  ggsave(file.path(plottingDir, paste0(prefix, "log2fc_hox_heatmap.pdf")), l2fcheat, width = 5, height = 6)
+  ggsave(file.path(withinDir, paste0(prefix, "log2fc_hox_heatmap.pdf")), l2fcheat, width = 5, height = 6)
   
   
   
@@ -997,7 +1001,7 @@ safeHeat = function(x) {
     ) +
     theme_classic()
     
-  ggsave(file.path(plottingDir, paste0(prefix, "collinearity.pdf")), coltest, width = 10, height = 8)
+  ggsave(file.path(withinDir, paste0(prefix, "collinearity.pdf")), coltest, width = 10, height = 8)
   
   #Save collinearity numerical data for future comparisons
   colnum = hoxFCexpressed %>%
@@ -1128,7 +1132,7 @@ safeHeat = function(x) {
         y = NULL) +
       theme_bw()
     
-    ggsave(file.path(plottingDir, paste0(prefix, "within_devstage_postdelta_", i, ".pdf")), plotdeltaplot, width = 10, height = 6)
+    ggsave(file.path(withinDir, paste0(prefix, "within_devstage_postdelta_", i, ".pdf")), plotdeltaplot, width = 10, height = 6)
     
     
     #Calculating log2FCs and CPMs
