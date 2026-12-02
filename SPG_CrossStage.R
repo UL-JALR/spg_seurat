@@ -28,6 +28,7 @@ library(vegan, quietly = TRUE)
 library(openxlsx, quietly = TRUE)
 library(lme4, quietly = TRUE)
 library(lmerTest, quietly = TRUE)
+library(RRHO2, quietly = TRUE)
 
 #Setting seed
 set.seed(777)
@@ -45,8 +46,8 @@ message("Usage: Rscript SPG_CrossStage.R <output directory (SAME AS IN SPG_Crite
 ###Deal arguments
 #args = commandArgs(T)
 
-outdir = "../output" #
-parameters = "SPG_Parameters.yaml" #
+outdir = "../output" #args[1]
+parameters = "SPG_Parameters.yaml" #args[2]
 
 ###Loading parameters
 handlers = list("bool#no" = function(x){if ( x %in% c("false", "FALSE") ) FALSE else x}, "bool#yes" = function(x){if ( x %in% c("true", "TRUE") ) TRUE else x})
@@ -232,6 +233,153 @@ crosshoxplot = ggplot(crosshoxExp,
   
 ggsave(file.path(crossDir, "conservation.pdf"), crosshoxplot, width = 18, height = 10)
 
+
+
+
+
+#####RRHO2 - first time using this and do not fully grasp the interpretation yet, be careful of mistakes
+#Create dir <><><><> MOVE TO START IF WORKS
+rrhoDir = file.path(crossDir, "RRHO2")
+dir.create(rrhoDir, recursive = TRUE, showWarnings = FALSE)
+
+#Settings
+rrhomincpm = 1
+rrhomingenes = 50
+rrhominpairs = 2
+rrhostep = 1
+
+#Perform for tissue, lineage, broad
+for(i in c("tissue", "lineage", "broad")) {
+  
+  resDir = file.path(rrhoDir, i)
+  dir.create(resDir, recursive = TRUE, showWarnings = FALSE)
+  
+  #Define FC to use
+  if(i == "tissue") {
+    rrhoAdult = adultFC
+    rrhoEmbryo = embryoFC
+    
+    rrhoAdult$population = "Whole tissue"
+    rrhoEmbryo$population = "Whole tissue"
+    
+  } else {
+    rrhoAdult = readRDS(file.path(objDir, paste0("adult_geneFC_", i, ".rds")))
+    rrhoEmbryo = readRDS(file.path(objDir, paste0("embryo_geneFC_", i, ".rds")))
+  }
+  shared = intersect(unique(rrhoAdult$population), unique(rrhoEmbryo$population))
+  
+  #In the shared populations
+  for(p in shared) {
+    
+    safeName = gsub("[^A-Za-z0-9_-]+", "_", p)
+    popDir = file.path(resDir, safeName)
+    dir.create(popDir, recursive = TRUE, showWarnings = FALSE)
+    
+    #Compare by type
+    for(c in c("Limb", "Skin")) {
+      
+      adultSub = rrhoAdult %>%
+        filter(
+          population == p,
+          comparison == c,
+          gene %in% spgs)
+      
+      embryoSub = rrhoEmbryo %>%
+        filter(
+          population == p,
+          comparison == c,
+          gene %in% spgs)
+      
+      if(nrow(adultSub) == 0 || nrow(embryoSub) == 0) next
+      
+      npairs = nrow(distinct(adultSub, sample.ant, sample.post)) #At least two adult paired comparisons
+      
+      if(npairs < rrhominpairs) next
+      
+      #Comparing multiple adult samples with single embryo samples, so need to take mean for adult again but not for embryo
+      adultrank = adultSub %>%
+        group_by(gene) %>%
+        summarise(
+          adultFC = mean(log2FC),
+          adultCPM = max(CPM.ant, CPM.post),
+          .groups = "drop")
+      
+      embryorank = embryoSub %>%
+        transmute(
+          gene,
+          embryoFC = log2FC,
+          embryoCPM = pmax(CPM.ant, CPM.post))
+      
+      #Ensure total set of genes included is the same for both stages
+      rrhoGenes = inner_join(adultrank, embryorank, by = "gene") %>%
+        filter(
+          adultCPM >= rrhomincpm,
+          embryoCPM >= rrhomincpm,
+          is.finite(adultFC),
+          is.finite(embryoFC))
+      
+      
+      #Create RRHOs for all spgs and also once with all spgs but HOX removed
+      for(g in c("SPGs", "SPGs_noHOX")) {
+        
+        rankgenes = rrhoGenes
+        
+        if(g == "SPGs_noHOX") {
+          rankgenes = rankgenes %>%
+            filter(!grepl("^HOX[ABCD]([1-9]|1[0-3])$", gene))
+        }
+        if(nrow(rankgenes) < rrhomingenes) next
+        
+        adultlist = rankgenes %>%
+          arrange(desc(adultFC), gene) %>%
+          dplyr::select(gene, adultFC) %>%
+          as.data.frame()
+        
+        embryolist = rankgenes %>%
+          arrange(desc(embryoFC), gene) %>%
+          dplyr::select(gene, embryoFC) %>%
+          as.data.frame()
+        
+        #Set requirements
+        if(!any(adultlist[,2] > 0) ||
+           !any(adultlist[,2] < 0) ||
+           !any(embryolist[,2] > 0) ||
+           !any(embryolist[,2] < 0)) next
+        
+        stopifnot(
+          !anyDuplicated(adultlist$gene),
+          !anyDuplicated(embryolist$gene))
+        
+        print(paste(i, p, c, g, nrow(rankgenes), "gene;:", npairs, "adult pairs"))
+        
+        #RRHO2 log odds ratio approach to quantify enrichment overlap without requiring statistical significance
+        rrho = RRHO2_initialize(
+          embryolist,
+          adultlist,
+          labels = c("Embryo", "Adult"),
+          stepsize = rrhostep,
+          method = "fisher",
+          multipleTesting = "none",
+          log10.ind = FALSE,
+          boundary = 0.01)
+        
+        #Save everything
+        filepref = paste(g, c, sep = "_")
+        saveRDS(rrho, file.path(popDir, paste0(filepref, "RRHO2.rds")))
+        write.csv(rankgenes, file.path(popDir, paste0(filepref, "_rankings.csv")), row.names = FALSE)
+        pdf(file.path(popDir, paste0(filepref, "_RRHO2.pdf")), width = 8, height = 8)
+        RRHO2_heatmap(rrho)
+        
+        dev.off()
+        
+        
+      }
+      
+    }
+    
+  }
+  
+}
 
 
 
