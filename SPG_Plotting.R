@@ -182,6 +182,7 @@ safeHeat = function(x) {
     dplyr::select(-hoxN, -hoxL) %>% #dplyr added because I got errors, potentially because BioMart was loaded
     as.matrix()
   
+  #(0 : 1)
   #Z-scaling by row (not done typically I feel but Bo indicated that he attempted this but did not recall how exactly. Scaling using the built in "scale = "row" returned values between -4 and 4, and we want them to remain between 0 and 1. I do not know if this is more accurate, but Bo indicated that I should do this, and afterwards my figure looked much more like his. ChatGPT suggested the below code/function to do so, and indicated that the following should be included in the paper if this visualization is used: "Values represent row-wise z-scores rescaled to the 0–1 range for visualization.")
   az = t(scale(t(a)))
   a1 = t(apply(az, 1, safeHeat))
@@ -194,6 +195,19 @@ safeHeat = function(x) {
                   silent = TRUE)
   
   ggsave(file.path(withinDir, paste0(prefix, "HOX_Heatmap.pdf")), heat, width = 6, height = 8)
+  
+  #(-2 : 2)
+  ##Zscaled heatmap 
+  heatz = pheatmap(az,
+                   color = color,
+                   breaks = seq(-2, 2, length.out = length(color) + 1),
+                   cluster_rows = FALSE,
+                   cluster_cols = FALSE,
+                   silent = TRUE)
+  ggsave(file.path(withinDir, paste0(prefix, "HOX_Heatmap_Zscored.pdf")), heatz, width = 6, height = 8)
+  
+
+  
   ###########
   
   
