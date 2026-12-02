@@ -1261,6 +1261,61 @@ safeHeat = function(x) {
       ggsave(file.path(popDir, paste0(prefix, "log2fc_hox_heatmap.pdf")), popl2fcheat, width = 4, height = 6)
       
       
+      #Heatmap per cell type/lineage/broad plotting samples vs HOX genes to establish trends and demonstrate consistency
+      #Is Zscaled so cannot be done for embryo since there is only 1 sample per
+      if(devstage == "adult") {
+        for(c in names(comparison)) {
+          
+          heatmeta = popmeta %>%
+            filter(
+              population == p,
+              tissue %in% comparison[[c]]) %>%
+            group_by(individual) %>%
+            filter(n_distinct(tissue) == 2) %>%
+            ungroup()
+          
+          #Skip if fewer than 2 paired individuals
+          if(n_distinct(heatmeta$individual) < 2) next
+          
+          #Set order
+          heatmeta$tissue = factor(heatmeta$tissue, levels = comparison[[c]])
+          heatmeta = heatmeta %>%
+            arrange(tissue, individual)
+          
+          #Get log transformed data
+          heatmatrix = as.matrix(popbulkCPM[HOXgenes, heatmeta$group, drop = FALSE])
+          colnames(heatmatrix) = heatmeta$sample
+          heatmatrix = log2(heatmatrix + 1)
+          heatmatrix = heatmatrix[apply(heatmatrix, 1, sd) > 0, , drop = FALSE]
+          
+          if(nrow(heatmatrix) == 0) next
+          
+          #Zscore rowwise
+          heatmatz = t(scale(t(heatmatrix)))
+          
+          heatanno = data.frame(
+            Tissue = heatmeta$tissue,
+            Individual = factor(heatmeta$individual),
+            row.names = heatmeta$sample)
+          
+          #Plot
+          sampleheat = pheatmap(
+            heatmatz,
+            color = colorRampPalette(c("#001158", "white", "#AD002A"))(100),
+            breaks = seq(-2, 2, length.out = 101),
+            cluster_rows = FALSE,
+            cluster_cols = FALSE,
+            annotation_col = heatanno,
+            gaps_col = sum(heatmeta$tissue == comparison[[c]][1]),
+            border_color = NA,
+            main = paste(p, "-", c),
+            silent = TRUE)
+          
+          ggsave(file.path(popDir, paste0("HOX_Zscore_", c, ".pdf")), sampleheat, width = 5, height = 6)
+          
+        }
+      }
+      
       #Collinearity scatterplots
       message(">>> Creating collinearity plots for ", i)
       if(nrow(pophoxSubExpressed) > 0) {
@@ -1407,10 +1462,10 @@ safeHeat = function(x) {
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-prefix = paste0("embryo", "_")
+prefix = paste0("adult", "_")
 seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
 markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-devstage = "embryo"
+devstage = "adult"
 #!#!#!#!#!#!#!#!#!#!#
 # 
 # ###Run function for both the embryo and adult data
