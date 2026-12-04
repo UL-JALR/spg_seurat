@@ -66,6 +66,10 @@ conDir = file.path(crossDir, "Concordance")
 if (!dir.exists(conDir)) {
   dir.create(conDir, recursive = TRUE)}
 
+geneplotDir = file.path(conDir, "GenePlots")
+if (!dir.exists(geneplotDir)) {
+  dir.create(geneplotDir, recursive = TRUE)}
+
 objDir = file.path(outdir, "SeuratOBJs")
 if (!dir.exists(objDir)) {
   dir.create(objDir, recursive = TRUE)}
@@ -640,6 +644,88 @@ for(i in c("tissue", "lineage", "broad")) {
   
 }
 
+
+#Gene FC scatterplots
+generanks = generanks %>%
+  mutate(
+    conserved = sign(adultFC) == sign(embryoFC),
+    FCdifference = adultFC - embryoFC,
+    FCdistance = abs(adultFC - embryoFC),
+    sharedmagnitude = pmin(abs(adultFC), abs(embryoFC)),
+    HOX = gene %in% HOXgenes)
+
+for(i in c("tissue", "lineage", "broad")) {
+  
+  for(g in c("HOX", "SPGs", "SPGs_noHOX")) {
+    
+    data = generanks %>%
+      filter(resolution == i, geneset == g)
+    if(nrow(data) == 0) next
+    
+    #Only want to show all gene labels for HOX, SPGs are too many to all show
+    if(g == "HOX") {
+      labeldata = data
+    } else {
+      conservedlabels = data %>%
+        filter(conserved, sharedmagnitude > 0) %>%
+        group_by(population, comparison) %>%
+        slice_max(sharedmagnitude, n = 5, with_ties = FALSE) %>%
+        ungroup()
+      
+      divergelabels = data %>%
+        group_by(population, comparison) %>%
+        slice_max(FCdistance, n = 5, with_ties = FALSE) %>% 
+        ungroup()
+      
+      labeldata = bind_rows(conservedlabels, divergelabels) %>% distinct(population, comparison, gene, .keep_all = TRUE)
+      
+    }
+    
+    geneplot = ggplot(data,
+                      aes(x = embryoFC, y = adultFC)) +
+      geom_hline(
+        yintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_vline(
+        xintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_abline(
+        intercept = 0,
+        slope = 1,
+        linetype = "dotted") +
+      geom_point(
+        aes(color = HOX),
+        size = 0.5,
+        alpha = 0.5) +
+      geom_text_repel(
+        data = labeldata,
+        aes(label = gene),
+        size = 2.5,
+        max.overlaps = Inf) +
+      facet_wrap(
+        ~comparison + population,
+        ncol = 4) +
+      scale_color_manual(
+        values = c("TRUE" = "#AD002A", "FALSE" = "#001158"),
+        labels = c("TRUE" = "HOX", "FALSE" = "Non-HOX")) +
+      coord_equal() +
+      labs(
+        title = paste("Positional gene expression conservation - ", i, g),
+        x = "Embryonic posterior / anterior log2FC",
+        y = "Adult posterior / anterior log2FC",
+        color = "Gene type") +
+      theme_bw()
+    
+    ggsave(file.path(geneplotDir, paste0("conservation_", g, "_", i, ".pdf")), geneplot, width = 12, height = 9)
+    
+  }
+  
+}
+
+saveRDS(generanks, file.path(objDir, "crossstage_generanks.rds"))
+write.xlsx(generanks, file.path(conDir, "gene_concordance.xlsx"))
 
 
 
