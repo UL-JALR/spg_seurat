@@ -368,7 +368,10 @@ for(i in c("tissue", "lineage", "broad")) {
         saveRDS(rrho, file.path(popDir, paste0(filepref, "RRHO2.rds")))
         write.csv(rankgenes, file.path(popDir, paste0(filepref, "_rankings.csv")), row.names = FALSE)
         pdf(file.path(popDir, paste0(filepref, "_RRHO2.pdf")), width = 8, height = 8)
-        RRHO2_heatmap(rrho)
+        RRHO2_heatmap(rrho,
+                      minimum = -4,
+                      maximum = 4,
+                      colorGradient = colorRampPalette(c("#001158", "white", "#AD002A"))(101))
         
         dev.off()
         
