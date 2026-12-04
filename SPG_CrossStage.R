@@ -484,6 +484,161 @@ for(i in c("tissue", "lineage", "broad")) {
   
 }
 
+#Concordance heatmap
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = concordance %>% filter(resolution == i)
+  if(nrow(data) == 0) next
+  data = data %>%complete(population, comparison, geneset)
+  
+  for(m in c("rho", "pearson", "agreement", "slope")) {
+    
+    heatplot = ggplot(data,
+                      aes(x = geneset, y = population, fill = .data[[m]])) +
+      geom_tile(
+        color = "white") +
+      geom_text(
+        aes(label = ifelse(is.na(data[[m]]), "", round(.data[[m]], 2))),
+        size = 2.5) +
+      facet_wrap(
+        ~comparison) +
+      labs(
+        title = paste(m, " - ", i),
+        x = NULL,
+        y = NULL,
+        fill = m) +
+      theme_bw() +
+      theme(
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        panel.grind = element_blank())
+    
+    if(m %in% c("rho", "pearson")) {
+      heatplot = heatplot +
+        scale_fill_gradient2(
+          low = "#001158",
+          mid = "white",
+          high = "#AD002A",
+          midpoint = 0,
+          limits = c(-1, 1),
+          na.value = "grey30")
+        
+    } else if(m == "agreement") {
+      heatplot = heatplot +
+        scale_fill_gradient2(
+          low = "#001158",
+          mid = "white",
+          high = "#AD002A",
+          midpoint = 50,
+          limits = c(0, 100),
+          na.value = "grey30")
+    } else {
+      heatplot = heatplot +
+        scale_fill_gradient2(
+          low = "#001158",
+          mid = "white",
+          high = "#AD002A",
+          midpoint = 0,
+          na.value = "grey30")
+    }
+    
+    ggsave(file.path(conDir, paste0(i, "_heatmap_", m, ".pdf")), heatplot, width = 8, height = 8)
+    
+  }
+  
+}
+
+
+#Magnitude scatterplots
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = concordance %>% filter(resolution == i)
+  if(nrow(data) == 0) next
+  
+  magplot = ggplot(data,
+                   aes(x = embryomagnitude, y = adultmagnitude, color = geneset)) +
+    geom_abline(
+      intercept = 0, 
+      slope = 1, 
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      size = 2.5) +
+    geom_text_repel(
+      aes(label = population),
+      size = 2,
+      show_legend = FALSE) +
+    facet_grid(
+      geneset ~ comparison) +
+    scale_color_manual(
+      values = genesetcols) +
+    expand_limits(
+      x = 0,
+      y = 0) +
+    coord_equal() +
+    labs(
+      title = paste("Positional effect magnitude - ", i),
+      x = "Embryonic median absolute log2FC",
+      y = "Adult median absolute log2FC",
+      color = "Gene set") +
+    theme_bw() +
+    theme(
+      legend.position = "none")
+    
+  ggsave(file.path(conDir, paste0("magnitude_", i, ".pdf")), magplot, width = 8, height = 8)
+  
+  
+}
+
+
+
+#Correlation vs agreement plots
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = concordance %>% filter(resolution == i)
+  if(nrow(data) == 0) next
+  
+  agreeplot = ggplot(data,
+                     aes(x = rho, y = agreement, color = geneset)) +
+    geom_hline(
+      yintercept = 50,
+      linetype = "dashed",
+      color = "grey30",
+      alpha = 0.8) +
+    geom_vline(
+      xintercept = 0,
+      linetype = "dashed",
+      color = "grey30",
+      alpha = 0.8) +
+    geom_point(
+      aes(size = nGenes),
+      alpha = 0.5) +
+    geom_text_repel(
+      aes(label = population),
+      size = 2.5,
+      show.legend = FALSE) +
+    facet_grid(
+      geneset ~ comparison) +
+    scale_color_manual(
+      values = genesetcols) +
+    scale_x_continuous(
+      limits = c(-1, 1)) +
+    scale_y_continuous(
+      limits = c(0, 100)) +
+    scale_size_area(
+      max_size = 6) +
+    labs(
+      title = paste("Directional and rank concordance - ", i),
+      x = "Spearman correlation",
+      y = "Directional agreement (%)",
+      size = "Number of genes") +
+    guides(
+      color = "none") +
+    theme_bw()
+    
+  
+  ggsave(file.path(conDir, paste0("agreement_rho_", i, ".pdf")), agreeplot, width = 8, height = 8)
+  
+}
 
 
 
