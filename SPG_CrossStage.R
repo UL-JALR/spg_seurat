@@ -244,11 +244,16 @@ dir.create(rrhoDir, recursive = TRUE, showWarnings = FALSE)
 
 #Settings
 rrhomincpm = 1
-rrhomingenes = 50
+rrhomingenes = 50 #Arbitrary threshold 
+hoxrhomingenes = 20 #Arbitrary threshold set lower explicitly because the number of HOX genes is limited
+concordancemingenes = 20 #Arbitrary minimum numbers of genes for a correlation
 rrhominpairs = 2
 rrhostep = 1
 
+
 #Perform for tissue, lineage, broad
+concordancelist = list()
+
 for(i in c("tissue", "lineage", "broad")) {
   
   resDir = file.path(rrhoDir, i)
@@ -320,15 +325,40 @@ for(i in c("tissue", "lineage", "broad")) {
       
       
       #Create RRHOs for all spgs and also once with all spgs but HOX removed
-      for(g in c("SPGs", "SPGs_noHOX")) {
+      for(g in c("SPGs", "SPGs_noHOX", "HOX")) {
         
         rankgenes = rrhoGenes
         
         if(g == "SPGs_noHOX") {
           rankgenes = rankgenes %>%
             filter(!grepl("^HOX[ABCD]([1-9]|1[0-3])$", gene))
+        } else if(g == "HOX") {
+          rankgenes = rankgenes %>%
+            filter(grepl("^HOX[ABCD]([1-9]|1[0-3])$", gene))
         }
-        if(nrow(rankgenes) < rrhomingenes) next
+        
+        print(paste(i, p, c, g, nrow(rankgenes), "eligible genes"))
+        if(nrow(rankgenes) < concordancemingenes) next 
+        
+        #Getting additional metrics
+        concordance = rankgenes %>%
+          summarise(
+            resolution = i,
+            population = p,
+            comparison = c,
+            geneset = g,
+            nPairs = npairs,
+            nGenes = n(),
+            rho = cor(embryoFC, adultFC, method = "spearman"),
+            pearson = cor(embryoFC, adultFC, method = "pearson"),
+            agreement = mean(sign(adultFC) == sign(embryoFC)) * 100,
+            adultmagnitude = median(abs(adultFC)),
+            embryomagnitude = median(abs(embryoFC)),
+            slope = unname(coef(lm(adultFC ~ embryoFC))[2]))
+        concordancelist[[length(concordancelist) + 1]] = concordance
+        
+        if(g != "HOX" && nrow(rankgenes) < rrhomingenes) next
+        if(g == "HOX" && nrow(rankgenes) < hoxrhomingenes) next
         
         adultlist = rankgenes %>%
           arrange(desc(adultFC), gene) %>%
@@ -351,6 +381,7 @@ for(i in c("tissue", "lineage", "broad")) {
           !anyDuplicated(embryolist$gene))
         
         print(paste(i, p, c, g, nrow(rankgenes), "gene;:", npairs, "adult pairs"))
+        
         
         #RRHO2 log odds ratio approach to quantify enrichment overlap without requiring statistical significance
         rrho = RRHO2_initialize(
@@ -384,6 +415,8 @@ for(i in c("tissue", "lineage", "broad")) {
   
 }
 
-
+concordance = bind_rows(concordancelist)
+saveRDS(concordance, file.path(objDir, "crossstage_concordance.rds"))
+write.xlsx(concordance, file.path(rrhoDir, "concordance.xlsx"))
 
   
