@@ -62,6 +62,10 @@ crossDir = file.path(plottingDir, "CrossStage")
 if (!dir.exists(crossDir)) {
   dir.create(crossDir, recursive = TRUE)}
 
+conDir = file.path(crossDir, "Concordance")
+if (!dir.exists(conDir)) {
+  dir.create(conDir, recursive = TRUE)}
+
 objDir = file.path(outdir, "SeuratOBJs")
 if (!dir.exists(objDir)) {
   dir.create(objDir, recursive = TRUE)}
@@ -253,6 +257,7 @@ rrhostep = 1
 
 #Perform for tissue, lineage, broad
 concordancelist = list()
+generanklist = list()
 
 for(i in c("tissue", "lineage", "broad")) {
   
@@ -357,6 +362,15 @@ for(i in c("tissue", "lineage", "broad")) {
             slope = unname(coef(lm(adultFC ~ embryoFC))[2]))
         concordancelist[[length(concordancelist) + 1]] = concordance
         
+        generanklist[[length(generanklist) + 1]] = rankgenes %>%
+          mutate(
+            resolution = i,
+            population = p,
+            comparison = c,
+            geneset = g,
+            nPairs = npairs
+          )
+        
         if(g != "HOX" && nrow(rankgenes) < rrhomingenes) next
         if(g == "HOX" && nrow(rankgenes) < hoxrhomingenes) next
         
@@ -417,6 +431,61 @@ for(i in c("tissue", "lineage", "broad")) {
 
 concordance = bind_rows(concordancelist)
 saveRDS(concordance, file.path(objDir, "crossstage_concordance.rds"))
-write.xlsx(concordance, file.path(rrhoDir, "concordance.xlsx"))
+write.xlsx(concordance, file.path(conDir, "concordance.xlsx"))
+
+generanks = bind_rows(generanklist)
+saveRDS(generanks, file.path(objDir, "crossstage_generanks.rds"))
+
+
+###More plots
+
+#Settings
+genesetcols = c("HOX" = "#AD002A", "SPGs" = "#001158", "SPGs_noHOX" = "#808008")
+concordance$geneset = factor(concordance$geneset, levels = c("HOX", "SPGs", "SPGs_noHOX"))
+generanks$geneset = factor(generanks$geneset, levels = c("HOX", "SPGs", "SPGs_noHOX"))
+
+#Concordance plots
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = concordance %>% filter(resolution == i)
+  if(nrow(data) == 0) next
+  
+  for(m in c("rho", "agreement")) {
+    
+    label = if(m == "rho") {"Spearman correlation"} else {"Directional agreement (%)"}
+    limits = if(m == "rho") c(-1,1) else c(0, 100)
+    reference = if(m == "rho") 0 else 50
+    
+    conplot = ggplot(data,
+                     aes(x = .data[[m]], y = population, color = geneset)) +
+      geom_vline(
+        xintercept = reference,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        position = position_dodge(width = 0.6),
+        size = 2.5) +
+      facet_wrap(
+        ~comparison) +
+      scale_color_manual(
+        values = genesetcols) +
+      scale_x_continuous(
+        limits = limits) +
+      labs(
+        title = paste0(label, " - ", i),
+        x = label,
+        y = NULL,
+        color = "Gene set") +
+      theme_bw()
+    
+    ggsave(file.path(conDir, paste0(i, "_dotplot_", m, ".pdf")), conplot, width = 8, height = 8)
+    
+  }
+  
+}
+
+
+
+
 
   
