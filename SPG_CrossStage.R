@@ -819,5 +819,104 @@ for(i in c("lineage", "broad")) { #No tissue because this already exists
   
 }
 
+#Delta HPI plots
+for( i in c("lineage", "broad")) {
+  
+  plotdata = crosshpi %>%
+    filter(resolution == i)
+  
+  if(nrow(plotdata) == 0) next
+  
+  plotdelta = ggplot(plotdata,
+                     aes(x = devstage,  y = delta, color = devstage)) +
+    geom_hline(
+      yintercept = 0,
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      position = position_jitter(width = 0.05, height = 0),
+      size = 2.5) +
+    facet_wrap(
+      ~comparison + population,
+      ncol = 3) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("Positional HOX shifts - ", i),
+      x = NULL,
+      y = "Posteriority score delta") +
+    theme_bw() +
+    theme(
+      legend.position = "none")
+  
+  npanels = nrow(distinct(plotdata, comparison, population))
+  
+  ggsave(file.path(hpiDir, paste0("delta_posteriority_", i, ".pdf")), plotdelta, width = 4 * min(3, npanels), height = 4 * ceiling(npanels / 3))
+  
+}
+
+#Delta delta HPI calculation and plots
+adulthpisum = crosshpi %>%
+  filter(
+    devstage == "adult") %>%
+  group_by(
+    resolution, population, comparison) %>%
+  summarise(
+    adultdel = mean(delta),
+    adultsd = sd(delta),
+    npairs = n(),
+    .groups = "drop")
+
+embryohpisum = crosshpi %>%
+  filter(
+    devstage == "embryo") %>%
+  dplyr::select(
+    resolution,
+    population,
+    comparison,
+    embryodel = delta)
+
+deltahpi = inner_join(
+  adulthpisum, 
+  embryohpisum,
+  by = c("resolution", "population", "comparison")) %>%
+  mutate(
+    deltaDelta = adultdel - embryodel)
+
+print(deltahpi, n = Inf)
+saveRDS(deltahpi, file.path(objDir, "crossstage_deltaHPI.rds"))
+write.xlsx(deltahpi, file.path(hpiDir, "delta_delta_HPI.xlsx"))
+
+
+
+for(i in c("tissue", "lineage", "broad")) {
+  
+  dddata = deltahpi %>%
+    filter(
+      resolution == i)
+  
+  if(nrow(dddata) == 0) next
+  
+  ddplot = ggplot(dddata,
+                  aes(x = deltaDelta, y = population)) +
+    geom_vline(
+      xintercept = 0,
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      size = 2.5,
+      color = "#AD002A") +
+    facet_wrap(
+      ~comparison,
+      scales = "free_y") +
+    labs(
+      title = paste0("Developmental change in HOX posteriority - ", i),
+      x = "Adult mean delta HPI - embryo delta HPI",
+      y = NULL) +
+    theme_bw()
+  
+  ggsave(file.path(hpiDir, paste0("delta_delta_posteriority_", i, ".pdf")), ddplot, width = 8, height = 8)
+  
+}
 
   
