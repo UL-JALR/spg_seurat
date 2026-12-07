@@ -62,6 +62,10 @@ crossDir = file.path(plottingDir, "CrossStage")
 if (!dir.exists(crossDir)) {
   dir.create(crossDir, recursive = TRUE)}
 
+hpiDir = file.path(crossDir, "Posteriority")
+if (!dir.exists(hpiDir)) {
+  dir.create(hpiDir, recursive = TRUE)}
+
 conDir = file.path(crossDir, "Concordance")
 if (!dir.exists(conDir)) {
   dir.create(conDir, recursive = TRUE)}
@@ -727,6 +731,93 @@ for(i in c("tissue", "lineage", "broad")) {
 saveRDS(generanks, file.path(objDir, "crossstage_generanks.rds"))
 write.xlsx(generanks, file.path(conDir, "gene_concordance.xlsx"))
 
+
+
+
+###########Identifying specific lineage/broad consistent between embryo and adult
+hpiminpairs = 2
+hpilist = list()
+
+for(i in c("tissue", "lineage", "broad")) {
+  
+  if(i == "tissue") {
+    hpidata = crossdelta
+    hpidata$population = "Whole tissue"
+  } else {
+    adulthpi = readRDS(file.path(objDir, paste0("adult_", i, "_deltapost.rds")))
+    embryohpi = readRDS(file.path(objDir, paste0("embryo_", i, "_deltapost.rds")))
+    hpidata = bind_rows(adulthpi, embryohpi)
+  }
+  
+  hpidata = hpidata %>%
+    mutate(
+      resolution = i,
+      devstage = factor(devstage, levels = c("embryo", "adult"))) %>%
+    filter(
+      comparison %in% c("Limb", "Skin"),
+      is.finite(p.ant),
+      is.finite(p.post),
+      is.finite(delta)) %>%
+    group_by(
+      population, comparison) %>%
+    filter(
+      sum(devstage == "adult") >= hpiminpairs,
+      sum(devstage == "embryo") == 1) %>%
+    ungroup()
+  
+  hpilist[[i]] = hpidata
+  
+}
+
+crosshpi = bind_rows(hpilist)
+
+
+#Absolute posteriority plot per l/b
+for(i in c("lineage", "broad")) { #No tissue because this already exists
+  
+  plotdata = crosshpi %>%
+    filter(
+      resolution == i) %>%
+    mutate(
+      pair = row_number()) %>%
+    pivot_longer(
+      cols = c(p.ant, p.post),
+      names_to = "position",
+      values_to = "posteriority") %>%
+    mutate(
+      position = factor(position, levels = c("p.ant", "p.post"), labels = c("Anterior", "Posterior")))
+  
+  if(nrow(plotdata) == 0) next
+  
+  post = ggplot(plotdata,
+                aes(x = position, y = posteriority, color = devstage, group = interaction(devstage, pair)))+
+    geom_line(
+      aes(linetype = devstage)) +
+    geom_point(
+      size = 2.5) +
+    facet_wrap(
+      ~comparison + population,
+      ncol = 3) +
+    scale_y_continuous(
+      limits = c(1,13),
+      breaks = c(1, 4, 7, 10, 13)) +
+    scale_linetype_manual(
+      values = c("embryo" = "dashed", "adult" = "solid")) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("HOX posteriority - ", i),
+      x = NULL,
+      y = "HOX Posteriority Index",
+      color = "Developmental stage",
+      linetype = "Developmental stage") +
+    theme_bw()
+  
+  npanels = nrow(distinct(plotdata, comparison, population))
+  
+  ggsave(file.path(hpiDir, paste0("absolute_posteriority_", i, ".pdf")), post, width = 4 * min(3, npanels), height = 4 * ceiling(npanels / 3))
+  
+}
 
 
   
