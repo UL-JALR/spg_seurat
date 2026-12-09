@@ -1014,4 +1014,100 @@ for(i in c("tissue", "lineage", "broad")) {
   
 }
 
+#Summarizing collinearity metrics
+adultcolsum = colcross %>%
+  filter(
+    devstage == "adult") %>%
+  group_by(
+    resolution, population, comparison) %>%
+  summarise(
+    adultrho = mean(rho),
+    adultrhosd = sd(rho),
+    adultslope = mean(slope),
+    adultslopsd = sd(slope),
+    adultngenes = mean(nGenes),
+    nPairs = n(),
+    .groups = "drop")
 
+embryocolsum = colcross %>%
+  filter(
+    devstage == "embryo") %>%
+  dplyr::select(
+    resolution,
+    population,
+    comparison,
+    embryorho = rho,
+    embryoslope = slope,
+    embryongenes = nGenes)
+
+colsummary = inner_join(
+  adultcolsum,
+  embryocolsum,
+  by = c("resolution", "population", "comparison")) %>%
+  mutate(
+    deltarho = adultrho - embryorho,
+    deltaslope = adultslope - embryoslope)
+
+saveRDS(colcross, file.path(objDir, "crossstage_collinearity.rds"))
+saveRDS(colsummary, file.path(objDir, "crossstage_collinearity_summary.rds"))
+write.xlsx(colsummary, file.path(colDir, "collinearity_summary.xlsx"))
+
+
+#Plot conservation of HOX collinearity
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = colsummary %>%
+    filter(
+      resolution == i)
+  
+  if(nrow(data) == 0) next
+  
+  for(m in c("rho", "slope")) {
+    
+    if(m == "rho") {
+      metriclabel = "Spearman rho"
+    } else {
+      metriclabel = "Collinearity slope"
+    }
+    
+    colscatter = ggplot(data,
+                        aes(x = .data[[paste0("embryo", m)]], y = .data[[paste0("adult", m)]])) +
+      geom_hline(
+        yintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_vline(
+        xintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_abline(
+        intercept = 0,
+        slope = 1,
+        linetype = "dotted") +
+      geom_point(
+        size = 2.5,
+        color = "#AD002A") +
+      geom_text_repel(
+        aes(label = population),
+        size = 2.5,
+        max.overlaps = Inf) +
+      facet_wrap(
+        ~comparison) +
+      coord_equal() +
+      labs(
+        title = paste0("Conservation of HOX collinearity - ", i),
+        x = paste0("Embryonic ", metriclabel),
+        y = paste0("Adult ", metriclabel)) +
+      theme_bw()
+      
+      if(m == "rho") {
+        colscatter = colscatter +
+          scale_x_continuous(limits = c(-1, 1)) +
+          scale_y_continuous(limits = c(-1, 1))
+      }
+      
+      ggsave(file.path(colDir, paste0("conservation_", i, "_", m, ".pdf")), colscatter, width = 8, height = 8)
+    
+  }
+  
+}
