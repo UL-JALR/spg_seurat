@@ -70,6 +70,10 @@ conDir = file.path(crossDir, "Concordance")
 if (!dir.exists(conDir)) {
   dir.create(conDir, recursive = TRUE)}
 
+colDir = file.path(crossDir, "Collinearity")
+if (!dir.exists(colDir)) {
+  dir.create(colDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -919,4 +923,95 @@ for(i in c("tissue", "lineage", "broad")) {
   
 }
 
+
+
+#Collinearity checks
+colminpairs = 2
+colmingenes = 10
+
+collist = list()
+
+for(i in c("tissue", "lineage", "broad")) {
   
+  if(i == "tissue") {
+    coldata = crosscol
+    coldata$population = "Whole tissue"
+  } else {
+      coladult = readRDS(file.path(objDir, paste0("adult_collinearity_", i, ".rds")))
+      colembryo = readRDS(file.path(objDir, paste0("embryo_collinearity_", i, ".rds")))
+      coldata = bind_rows(coladult, colembryo)
+    }
+  
+  coldata = coldata %>%
+    mutate(
+      resolution = i,
+      devstage = factor(devstage, levels = c("embryo", "adult"))) %>%
+    filter(
+      comparison %in% c("Limb", "Skin"),
+      nGenes >= colmingenes,
+      is.finite(rho),
+      is.finite(slope)) %>%
+    group_by(
+      population, comparison) %>%
+    filter(
+      sum(devstage == "adult") >= colminpairs,
+      sum(devstage == "embryo") == 1) %>%
+    ungroup()
+  
+  collist[[i]] = coldata
+  
+}
+
+colcross = bind_rows(collist)
+
+for(i in c("tissue", "lineage", "broad")) {
+  
+  data = colcross %>%
+    filter(
+      resolution == i)
+  
+  if(nrow(data) == 0) next
+  
+  for(m in c("rho", "slope")) {
+    
+    if(m == "rho") {
+      xlabel = "Spearman rho"
+    } else {
+      xlabel = "log2FC slope per HOX paralog"
+    }
+    
+    colplot = ggplot(data,
+                     aes(x = .data[[m]], y = population, color = devstage)) +
+      geom_vline(
+        xintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        position = position_jitter(width = 0, height = 0.05),
+        size = 2.5) +
+      facet_wrap(
+        ~comparison,
+        scales = "free_y") +
+      scale_color_manual(
+        values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+      labs(
+        title = paste0("Cross-stage HOX collinearity - ", i),
+        x = xlabel,
+        y = NULL,
+        color = "Developmental stage") +
+      theme_bw()
+    
+    if(m == "rho") {
+      colplot = colplot +
+        scale_x_continuous(
+          limits = c(-1, 1),
+          breaks = seq(-1, 1, by = 0.5))
+    }
+    
+    ggsave(file.path(colDir, paste0(i, "_", m, "_collinearity.pdf")), colplot, width = 11, height = 6)
+    
+  }
+  
+}
+
+
