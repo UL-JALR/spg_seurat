@@ -82,6 +82,10 @@ intDir = file.path(crossDir, "Integrated")
 if (!dir.exists(intDir)) {
   dir.create(intDir, recursive = TRUE)}
 
+contriDir = file.path(crossDir, "Contribution")
+if (!dir.exists(contriDir)) {
+  dir.create(contriDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -1492,6 +1496,200 @@ for(i in c("lineage", "broad")) {
   }
   
 }
+
+
+
+
+
+###Analyses to determine potential key cell types in driving adherence to embryonic spatial collinearity
+# - Due to previously excluding cell populations with few cells or an Unassigned cell type, contribution cannot reliably be calculated with the present objects, need to calculate separately
+contriblist = list()
+
+for(stage in c("embryo", "adult")) {
+  
+  #Whole tissue posteriority data
+  tisdata = readRDS(file.path(objDir, paste0(stage, "_posteriority.rds")))
+  
+  tisdata = tisdata %>%
+    transmute(
+      sample,
+      tissue,
+      individual,
+      devstage,
+      tissueHOX = totalHOX,
+      tissueHPI = posteriority,
+      tissueWeighted = ifelse(totalHOX == 0, 0, totalHOX * posteriority))
+  
+  for( i in c("celltype", "lineage", "broad")) {
+    
+    #Population specific posteriority data
+    popdata = readRDS(file.path(objDir, paste0(stage, "_", i, "_posteriority.rds")))
+    
+    popdata = popdata %>%
+      mutate(
+        weightedHOX = ifelse(totalHOX == 0, 0, totalHOX * posteriority))
+    
+    #Calculate counts excluded from population pseudobulks
+    included = popdata %>%
+      group_by(
+        sample) %>%
+      summarise(
+        includedHOX = sum(totalHOX),
+        includedWeighted = sum(weightedHOX),
+        .groups = "drop")
+    
+    excluded = tisdata %>%
+      left_join(
+        included, 
+        by = "sample") %>%
+      mutate(
+        includedHOX = replace_na(includedHOX, 0),
+        includedWeighted = replace_na(includedWeighted, 0),
+        totalHOX = tissueHOX - includedHOX,
+        weightedHOX = tissueWeighted - includedWeighted)
+    
+    #Failsafe
+    stopifnot(all(excluded$totalHOX >= -1e-6))
+    stopifnot(all(excluded$weightedHOX >= -1e-6))
+    
+    excluded = excluded %>%
+      mutate(
+        totalHOX = pmax(totalHOX, 0),
+        weightedHOX = pmax(weightedHOX, 0),
+        posteriority = ifelse(totalHOX > 0, weightedHOX / totalHOX, NA_real_),
+        population = "Excluded / unassigned",
+        resolution = i) %>%
+      dplyr::select(
+        sample, tissue, individual, devstage, resolution, population, totalHOX, weightedHOX, posteriority)
+    
+    #Combine included and excluded populations
+    contribdata = popdata %>%
+      dplyr::select(
+        sample, tissue, individual, devstage, resolution, population, totalHOX, weightedHOX, posteriority) %>%
+      bind_rows(
+        excluded) %>%
+      left_join(
+        tisdata %>% dplyr::select(sample, tissueHOX, tissueHPI),
+        by = "sample") %>%
+      mutate(
+        HOXshare = ifelse(tissueHOX > 0, totalHOX / tissueHOX, NA_real_),
+        HOXpct = HOXshare * 100,
+        HPIcontrib = ifelse(tissueHOX > 0, weightedHOX / tissueHOX, NA_real_))
+    
+    contriblist[[paste(stage, i, sep = "_")]] = contribdata
+    
+  }
+  
+}
+
+contribution = bind_rows(contriblist)
+
+#Check
+contribcheck = contribution %>%
+  filter(
+    tissueHOX > 0) %>%
+  group_by(
+    devstage, resolution, sample) %>%
+  summarise(
+    totalShare = sum(HOXshare),
+    reconstructedHPI = sum(HPIcontrib),
+    originalHPI = dplyr::first(tissueHPI),
+    difference = reconstructedHPI - originalHPI,
+    .groups = "drop")
+
+message(contribcheck, n = Inf)
+stopifnot(all(abs(contribcheck$totalShare - 1) < 1e-6),
+          all(abs(contribcheck$difference) < 1e-6))
+
+
+#Anatomical comparisons
+contribution = contribution %>%
+  mutate(
+    comparison = case_when(
+      tissue %in% c("Bicep", "Thigh", "EmbFore", "EmbHind") ~ "Limb",
+      tissue %in% c("Neck", "LowBack", "EmbUpper", "EmbLower") ~ "Skin"),
+    position = case_when(
+      tissue %in% c("Neck", "Bicep", "EmbUpper", "EmbFore") ~ "Anterior",
+      tissue %in% c("LowBack", "Thigh", "EmbLower", "EmbHind") ~ "Posterior"),
+    position = factor(position, levels = c("Anterior", "Posterior")),
+    devstage = factor(devstage, levels = c("embryo", "adult")))
+
+contribution$populationLabel = as.character(contribution$population)
+
+for(stage in c("adult", "embryo")) {
+  
+  anno = parms[[paste0(stage, "_annotation")]]
+  annLookup = setNames(
+    sapply(anno, function(x) x$name),
+    sub("^clus", "", names(anno)))
+  idx = contribution$devstage == stage &
+    contribution$resolution == "celltype" &
+    contribution$population %in% names(annLookup)
+  contribution$populationLabel[idx] = paste(
+    contribution$population[idx], annLookup[as.character(contribution$population[idx])]
+  )
+  
+}
+
+popLabels = unique(contribution$populationLabel)
+numericlabels = popLabels[grepl("^[0-9]+ ", popLabels)]
+otherlabels = popLabels[!grepl("^[0-9]+ ", popLabels)]
+contribution$populationLabel = factor(contribution$populationLabel, levels = c(
+  numericlabels[order(as.numeric(sub(" .*", "", numericlabels)))], 
+  sort(setdiff(otherlabels, "Excluded / unassigned")), "Excluded / unassigned"
+))
+
+
+for(i in c("celltype", "lineage", "broad")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    plotdata = contribution %>%
+      filter(
+        resolution == i,
+        comparison == c,
+        tissueHOX > 0)
+    
+    if(nrow(plotdata) == 0) next
+    
+    contribplot = ggplot(plotdata,
+                         aes(x = sample, y = HOXpct, fill = populationLabel)) +
+      geom_col(
+        width = 0.8) +
+      facet_grid(
+        . ~ position + devstage,
+        scales = "free_x",
+        space = "free_x") +
+      scale_y_continuous(
+        limits = c(0,100),
+        breaks = seq(0, 100, by = 25)) +
+      scale_fill_manual(
+        values = c(
+          "#00468B", "#B8D24D", "#FD0000", "#5B4232",
+          "#76C8DC", "#792244", "#FAB158", "#0A7C2E", "#5C298F",
+          "#DEB8A1", "#0099B4", "#E67E74", "#5377A7", "#42C1BB",
+          "#AD002A", "#EDE447", "#6C6DA4", "#28AA6C", "#FDAF91",
+          "#3B81AB", "#AE8691", "#76D1B1", "#925E9F", "#FF7777",
+          "#4C4E4E", "#759EDD", "#CE9573", "#0F8074", "#AD556B",
+          "#B09F91", "pink", "black", "violet"
+        )) +
+      labs(
+        title = paste0("Relative HOX contribution - ", i, " ", c),
+        x = NULL,
+        y = "Contribution to total HOX counts (%)",
+        fill = "Population") + 
+      theme_bw() +
+      theme(
+        axis.text.x = element_text(angle = 25, hjust = 1)) 
+      
+    ggsave(file.path(contriDir, paste0(i, "_", c, "_HOX_contribution.pdf")), contribplot, width = 10, height = 8)
+    
+    
+  }
+  
+}
+
+
 
 
 
