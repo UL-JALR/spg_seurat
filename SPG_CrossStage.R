@@ -78,6 +78,10 @@ breDir = file.path(crossDir, "Breadth")
 if (!dir.exists(breDir)) {
   dir.create(breDir, recursive = TRUE)}
 
+intDir = file.path(crossDir, "Integrated")
+if (!dir.exists(intDir)) {
+  dir.create(intDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -1235,4 +1239,261 @@ breadthsum = inner_join(
 saveRDS(crossbreadth, file.path(objDir, "crossstage_detection_breadth.rds"))
 saveRDS(breadthsum, file.path(objDir, "crossstage_detection_breadth_summary.rds"))
 write.xlsx(breadthsum, file.path(breDir, "detection_breadth_summary.xlsx"))
+
+
+###Setting up integrated cross stage analysis
+intkeys = c("resolution", "population", "comparison")
+
+#Restructuring all objects containing metrics of interest
+intcon = concordance %>%
+  pivot_wider(
+    id_cols = all_of(intkeys),
+    names_from = geneset,
+    values_from = c(rho, pearson, agreement, slope, adultmagnitude, embryomagnitude, nPairs, nGenes), 
+    names_glue = "{geneset}_{.value}")
+
+inthpi = deltahpi %>%
+  dplyr::rename(
+    HPI_adultdelta = adultdel,
+    HPI_adultsd = adultsd,
+    HPI_embryodelta = embryodel,
+    HPI_nPairs = npairs,
+    HPI_deltadelta = deltaDelta)
+
+intcol = colsummary %>%
+  dplyr::rename(
+    COL_adultrho = adultrho,
+    COL_adultrhosd = adultrhosd,
+    COL_adultslope = adultslope,
+    COL_adultslopesd = adultslopsd,
+    COL_adultngenes = adultngenes,
+    COL_embryorho = embryorho,
+    COL_embryoslope = embryoslope,
+    COL_embryongenes = embryongenes,
+    COL_nPairs = nPairs,
+    COL_deltarho = deltarho,
+    COL_deltaslope = deltaslope)
+
+intbreadth = breadthsum %>%
+  pivot_wider(
+    id_cols = all_of(intkeys),
+    names_from = position,
+    values_from = c(adultDetected, adultBreadth, adultBreadthSD, embryoDetected, embryoBreadth, deltaBreadth, nSamples),
+    names_glue = "BREADTH_{position}_{.value}")
+
+#Check for duplicated identifiers
+for(tab in list(intcon, inthpi, intcol, intbreadth)) {
+  
+  stopifnot(!anyDuplicated(tab[, intkeys]))
+  
+}
+
+#Combine metrics, check coverage, save
+integrated = intcon %>%
+  full_join(inthpi, by = intkeys) %>%
+  full_join(intcol, by = intkeys) %>%
+  full_join(intbreadth, by = intkeys) %>%
+  arrange(resolution, comparison, population)
+
+integrated %>%
+  dplyr::count(resolution, comparison)
+
+
+saveRDS(integrated, file.path(objDir, "crossstage_integrated.rds"))
+write.xlsx(list(
+  All = integrated, 
+  Tissue = integrated %>% filter(resolution == "tissue"),
+  Lineage = integrated %>% filter(resolution == "lineage"),
+  Broad = integrated %>% filter(resolution == "broad")), 
+  file.path(intDir, "integrated_summary.xlsx"))
+
+
+#Specify metrics for heatmap
+intmetrics = list(
+  
+  Correlation = c(
+    HOX_rho = "HOX concordance",
+    SPGs_rho = "SPG concordance",
+    SPGs_noHOX_rho = "Non-HOX SPG concordance",
+    COL_embryorho = "Embryo collinearity",
+    COL_adultrho = "Adult collinearity"),
+  
+  Agreement = c(
+    HOX_agreement = "HOX agreement",
+    SPGs_agreement = "SPG agreement",
+    SPGs_noHOX_agreement = "Non-HOX SPG agreement"),
+  
+  Magnitude = c(
+    HOX_embryomagnitude = "Embryo HOX",
+    HOX_adultmagnitude = "Adult HOX",
+    SPGs_embryomagnitude = "Embryo SPGs",
+    SPGs_adultmagnitude = "Adult SPGs",
+    SPGs_noHOX_embryomagnitude = "Embryo non-HOX SPGs",
+    SPGs_noHOX_adultmagnitude = "Adult non-HOX SPGs"),
+  
+  Posteriority = c(
+    HPI_embryodelta = "Embryo HPI delta",
+    HPI_adultdelta = "Adult HPI delta",
+    HPI_deltadelta = "Delta delta HPI"),
+  
+  Slope = c(
+    COL_embryoslope = "Embryo collinearity slope",
+    COL_adultslope = "Adult collinearity slope",
+    COL_deltaslope = "Change in slope"),
+  
+  Breadth = c(
+    BREADTH_Anterior_embryoBreadth = "Embryo anterior",
+    BREADTH_Anterior_adultBreadth = "Adult anterior",
+    BREADTH_Posterior_embryoBreadth = "Embryo posterior",
+    BREADTH_Posterior_adultBreadth = "Adult posterior")
+  
+)
+
+#Plotting and saving heatmaps
+for(i in c("lineage", "broad")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    plotdata = integrated %>%
+      filter(
+        resolution == i,
+        comparison == c)
+    
+    if(nrow(plotdata) == 0) next
+    intplots = list()
+    
+    
+    for(m in names(intmetrics)) {
+      
+      metrics = intmetrics[[m]]
+      metrics = metrics[names(metrics) %in% colnames(integrated)]
+      if(length(metrics) == 0) next
+      
+      #Specify data
+      heatdata = plotdata %>%
+        dplyr::select(
+          population, all_of(names(metrics))) %>%
+        pivot_longer(
+          cols = -population,
+          names_to = "metric",
+          values_to = "value") %>%
+        mutate(
+          metric = factor(metric, 
+                          levels = rev(names(metrics)), 
+                          labels = rev(unname(metrics))),
+          population = factor(population,
+                              levels = sort(unique(plotdata$population))))
+      
+      #Plot
+      intheat = ggplot(heatdata,
+                       aes(x = population, y = metric, fill = value)) +
+        geom_tile(
+          color = "white") +
+        geom_text(
+          aes(label = ifelse(is.na(value), "", round(value, 2))),
+          size = 2.5) +
+        labs(
+          title = m,
+          x = NULL,
+          y = NULL) +
+        theme_bw() +
+        theme(
+          axis.text.x = element_blank(),
+          axis.ticks = element_blank(),
+          panel.grid = element_blank(),
+          plot.title = element_text(size = 11)
+        )
+      
+      #Customize plot based on metric
+      if(m == "Correlation") {
+        intheat = intheat +
+          scale_fill_gradient2(
+            low = "#001158",
+            mid = "white",
+            high = "#AD002A",
+            midpoint = 0,
+            limits = c(-1, 1),
+            na.value = "grey80",
+            name = "Rho"
+          )
+      } else if(m == "Agreement") {
+        intheat = intheat +
+          scale_fill_gradient2(
+            low = "#001158",
+            mid = "white",
+            high = "#AD002A",
+            midpoint = 50,
+            limits = c(0, 100),
+            na.value = "grey80",
+            name = "%"
+            )
+      } else if(m == "Breadth") {
+        intheat = intheat +
+          scale_fill_gradient2(
+            low = "#001158",
+            mid = "white",
+            high = "#AD002A",
+            limits = c(0, 100),
+            na.value = "grey80",
+            name = "%"
+          )
+      } else {
+        maxval = max(abs(unlist(integrated[ , names(metrics)])), na.rm = TRUE)
+        if(!is.finite(maxval) || maxval == 0) maxval = 1
+        
+        if(m == "Magnitude") {
+          intheat = intheat +
+            scale_fill_gradient2(
+              low = "#001158",
+              mid = "white",
+              high = "#AD002A",
+              limits = c(0, maxval),
+              na.value = "grey80",
+              name = "log2FC"
+            )
+        } else {
+          intheat = intheat +
+            scale_fill_gradient2(
+              low = "#001158",
+              mid = "white",
+              high = "#AD002A",
+              midpoint = 0,
+              limits = c(-maxval, maxval),
+              na.value = "grey80",
+              name = m
+            )
+        }
+        
+      }
+      
+      intplots[[m]] = intheat
+      
+    }
+    
+    if(length(intplots) == 0) next
+    
+    last = length(intplots)
+    intplots[[last]] = intplots[[last]] +
+      theme(axis.text.x = element_text(angle = 25, hjust = 1))
+    
+    #Combine panels
+    intplot = wrap_plots(
+      intplots,
+      ncol = 1,
+      heights = sapply(names(intplots), function(m) {
+        length(intmetrics[[m]]) + 1
+      })
+    ) +
+      plot_annotation(
+        title = paste0("Integrated positional conservation - ", i, " ", c))
+    
+    ggsave(file.path(intDir, paste0("integrated_", i, "_", c, ".pdf")), intplot, width = max(9, nrow(plotdata) * 1.3 + 4 ), height = 18)
+    
+  }
+  
+}
+
+
+
+
 
