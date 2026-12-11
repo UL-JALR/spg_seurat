@@ -74,6 +74,10 @@ colDir = file.path(crossDir, "Collinearity")
 if (!dir.exists(colDir)) {
   dir.create(colDir, recursive = TRUE)}
 
+breDir = file.path(crossDir, "Breadth")
+if (!dir.exists(breDir)) {
+  dir.create(breDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -1104,6 +1108,7 @@ for(i in c("tissue", "lineage", "broad")) {
         colscatter = colscatter +
           scale_x_continuous(limits = c(-1, 1)) +
           scale_y_continuous(limits = c(-1, 1))
+        
       }
       
       ggsave(file.path(colDir, paste0("conservation_", i, "_", m, ".pdf")), colscatter, width = 8, height = 8)
@@ -1111,3 +1116,123 @@ for(i in c("tissue", "lineage", "broad")) {
   }
   
 }
+
+#HOX detection breadth
+breadthlist = list()
+
+adultref = readRDS(file.path(objDir, "adult_sample_aggregated.rds"))
+embryoref = readRDS(file.path(objDir, "embryo_sample_aggregated.rds"))
+
+adultHOXref = grep("^HOX[ABCD]([1-9]|1[0-3])$", rownames(adultref), value = TRUE)
+embryoHOXref = grep("^HOX[ABCD]([1-9]|1[0-3])$", rownames(embryoref), value = TRUE)
+
+stopifnot(setequal(adultHOXref, embryoHOXref))
+nHOX = length(adultHOXref)
+rm(adultref, embryoref)
+
+
+for(i in c("tissue", "lineage", "broad")) {
+  
+  if(i == "tissue") {
+    breadthdata = crosspost
+    breadthdata$population = "Whole tissue"
+  } else {
+    adultbreadth = readRDS(file.path(objDir, paste0("adult_", i, "_posteriority.rds")))
+    embryobreadth = readRDS(file.path(objDir, paste0("embryo_", i, "_posteriority.rds")))
+    breadthdata = bind_rows(adultbreadth, embryobreadth)
+  }
+  
+  breadthdata = breadthdata %>%
+    mutate(
+      resolution = i,
+      comparison = case_when(
+        tissue %in% c("Bicep", "Thigh", "EmbFore", "EmbHind") ~ "Limb",
+        tissue %in% c("Neck", "LowBack", "EmbUpper", "EmbLower") ~ "Skin"),
+      position = case_when(
+        tissue %in% c("Bicep", "Neck", "EmbFore", "EmbUpper") ~ "Anterior",
+        tissue %in% c("Thigh", "LowBack", "EmbHind", "EmbLower") ~ "Posterior"),
+      devstage = factor(devstage, levels = c("embryo", "adult")),
+      position = factor(position, levels = c("Anterior", "Posterior")),
+      breadth = (detectedHOX / nHOX) * 100) %>%
+    filter(
+      !is.na(comparison),
+      !is.na(detectedHOX)) %>%
+    group_by(
+      population, comparison, position) %>%
+    filter(
+      sum(devstage == "adult") >= 2,
+      sum(devstage == "embryo") == 1) %>%
+    ungroup()
+  
+  breadthlist[[i]] = breadthdata
+  
+}
+
+crossbreadth = bind_rows(breadthlist)
+
+#Also plot breadth and save breadth summary, plot not as informative but quicker overview than large table
+for(i in c("tissue", "lineage", "broad")) {
+  
+  plotdata = crossbreadth %>%
+    filter(
+      resolution == i)
+  
+  if(nrow(plotdata) == 0) next
+  
+  breadthplot = ggplot(plotdata,
+                       aes(x = breadth, y = population, color = devstage)) +
+    geom_point(
+      position = position_jitter(width = 0, height = 0.05),
+      size = 2.5) +
+    facet_grid(
+      comparison ~ position) +
+    scale_x_continuous(
+      limits = c(0, 100),
+      breaks = seq(0, 100, by = 25)) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("HOX detection breadth - ", i),
+      x = "Detected HOX genes (%)",
+      y = NULL,
+      color = "Developmental stage") +
+    theme_bw()
+  
+  ggsave(file.path(breDir, paste0("detection_breadth_", i, ".pdf")), breadthplot, width = 8, height = 8)
+  
+}
+
+adultbreadthsum = crossbreadth %>%
+  filter(
+    devstage == "adult") %>%
+  group_by(
+    resolution, population, comparison, position) %>%
+  summarise(
+    adultDetected = mean(detectedHOX),
+    adultBreadth = mean(breadth),
+    adultBreadthSD = sd(breadth),
+    nSamples = n(),
+    .groups = "drop")
+
+embryobreadthsum = crossbreadth %>%
+  filter(
+    devstage == "embryo") %>%
+  dplyr::select(
+    resolution,
+    population,
+    comparison,
+    position,
+    embryoDetected = detectedHOX,
+    embryoBreadth = breadth)
+
+breadthsum = inner_join(
+    adultbreadthsum,
+    embryobreadthsum,
+    by = c("resolution", "population", "comparison", "position")) %>%
+  mutate(
+    deltaBreadth = adultBreadth - embryoBreadth)
+
+saveRDS(crossbreadth, file.path(objDir, "crossstage_detection_breadth.rds"))
+saveRDS(breadthsum, file.path(objDir, "crossstage_detection_breadth_summary.rds"))
+write.xlsx(breadthsum, file.path(breDir, "detection_breadth_summary.xlsx"))
+
