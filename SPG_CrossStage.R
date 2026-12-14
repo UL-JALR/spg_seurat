@@ -1674,7 +1674,7 @@ for(i in c("celltype", "lineage", "broad")) {
           "#B09F91", "pink", "black", "violet"
         )) +
       labs(
-        title = paste0("Relative HOX contribution - ", i, " ", c),
+        title = paste0("Relative HOX contribution for ", i, " - ", c),
         x = NULL,
         y = "Contribution to total HOX counts (%)",
         fill = "Population") + 
