@@ -86,6 +86,10 @@ contriDir = file.path(crossDir, "Contribution")
 if (!dir.exists(contriDir)) {
   dir.create(contriDir, recursive = TRUE)}
 
+lopoDir = file.path(crossDir, "LOPO")
+if (!dir.exists(lopoDir)) {
+  dir.create(lopoDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -1690,6 +1694,246 @@ for(i in c("celltype", "lineage", "broad")) {
 }
 
 
+#Getting contribution deltas
+deltacontriblist = list()
+
+for(stage in c("embryo", "adult")) {
+  
+  pairs = crossdelta %>%
+    filter(
+      devstage == stage,
+      comparison %in% c("Limb", "Skin"),
+      is.finite(delta))
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    popdata = contribution %>%
+      filter(
+        devstage == stage,
+        resolution == i)
+    
+    for(j in seq_len(nrow(pairs))) {
+      
+      ant = popdata %>%
+        filter(
+          sample == pairs$sample.ant[j]) %>%
+        dplyr::select(
+          population,
+          populationLabel,
+          contrib.ant = HPIcontrib,
+          share.ant = HOXshare)
+      
+      post = popdata %>%
+        filter(
+          sample == pairs$sample.post[j]) %>%
+        dplyr::select(
+          population,
+          populationLabel,
+          contrib.post = HPIcontrib,
+          share.post = HOXshare)
+      
+      if(nrow(ant) == 0 || nrow(post) == 0) next
+      if(anyNA(ant$contrib.ant) || anyNA(post$contrib.post)) next
+      stopifnot(!anyDuplicated(ant$population), !anyDuplicated(post$population))
+      
+      deltacontrib = full_join(
+          ant,
+          post,
+          by = c("population", "populationLabel")) %>%
+        mutate(
+          contrib.ant = replace_na(contrib.ant, 0),
+          contrib.post = replace_na(contrib.post, 0),
+          share.ant = replace_na(share.ant, 0),
+          share.post = replace_na(share.post, 0),
+          deltaCont = contrib.post - contrib.ant,
+          deltaShare = (share.post - share.ant) * 100,
+          devstage = stage,
+          resolution = i,
+          comparison = pairs$comparison[j],
+          sample.ant = pairs$sample.ant[j],
+          sample.post = pairs$sample.post[j],
+          tissueDelta = pairs$delta[j])
+      deltacontriblist[[length(deltacontriblist) + 1]] = deltacontrib
+      
+      
+    }
+    
+  }
+  
+}
+
+deltacontribution = bind_rows(deltacontriblist)
+
+#Check that this worked as intended, stop it if not
+deltacontribcheck = deltacontribution %>%
+  group_by(
+    devstage, resolution, comparison, sample.ant, sample.post) %>%
+  summarise(
+    reconstructedDelta = sum(deltaCont),
+    originalDelta = dplyr::first(tissueDelta),
+    difference = reconstructedDelta - originalDelta,
+    .groups = "drop")
+print(deltacontribcheck, n = Inf)
+stopifnot(all(abs(deltacontribcheck$difference) < 1e-6))
+
+#Save everything
+saveRDS(contribution, file.path(objDir, "crossstage_population_contribution.rds"))
+saveRDS(deltacontribution, file.path(objDir, "crossstage_deltaHPI_contribution.rds"))
+write.xlsx(list(
+  HOX_contribution = contribution,
+  DeltaHPI_contribution = deltacontribution,
+  HPI_validation = contribcheck,
+  DeltaHPI_validation = deltacontribcheck),
+  file.path(contriDir, "population_contribution.xlsx"))
+
+#Plot contribution deltas
+for(i in c("celltype", "lineage", "broad")) {
+  
+  plotdata = deltacontribution %>%
+    filter(
+      resolution == i) %>%
+    mutate(
+      devstage = factor(devstage, levels = c("embryo", "adult")),
+      populationLabel = factor(populationLabel, levels = rev(levels(contribution$populationLabel))))
+  
+  if(nrow(plotdata) == 0) next
+  
+  delconplot = ggplot(plotdata,
+                      aes(x = deltaCont, y = populationLabel, color = devstage)) +
+    geom_vline(
+      xintercept = 0,
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      position = position_jitter(width = 0, height = 0.15),
+      size = 2.5) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("Population contributions to positional HPI - ", i),
+      x = "Contribution to positional HPI difference",
+      y = NULL,
+      color = "Developmental stage") +
+    theme_bw()
+  
+  if(i == "celltype") {
+    delconplot = delconplot +
+      facet_wrap(
+        ~devstage + comparison,
+        scales = "free_y",
+        ncol = 2)
+  } else {
+    delconplot = delconplot +
+      facet_wrap(
+        ~comparison,
+        scales = "free_y")
+  }
+  
+  ggsave(file.path(contriDir, paste0(i, "_deltaHPI_contribution.pdf")), delconplot, width = 8, height = 8)
+  
+}
+
+
+
+###Leave one population out (LOPO) comparisons
+#Calculate LOPO HPIs
+tisHPI = contribution %>%
+  dplyr::select(
+    devstage, sample, tissueHPI) %>%
+  distinct()
+
+lopohpi = deltacontribution %>%
+  left_join(
+    tisHPI %>% dplyr::rename(sample.ant = sample, HPI.ant = tissueHPI),
+    by = c("devstage", "sample.ant")) %>%
+  left_join(
+    tisHPI %>% dplyr::rename(sample.post = sample, HPI.post = tissueHPI),
+    by = c("devstage", "sample.post")) %>%
+  mutate(
+    remaining.ant = 1 - share.ant,
+    remaining.post = 1 - share.post,
+    HPI.ant.LOPO = ifelse(
+      remaining.ant > 1e-10,
+      (HPI.ant - contrib.ant) / remaining.ant,
+      NA_real_),
+    HPI.post.LOPO = ifelse(
+      remaining.post > 1e-10,
+      (HPI.post - contrib.post) / remaining.post,
+      NA_real_),
+    delta.LOPO = HPI.post.LOPO - HPI.ant.LOPO,
+    LOPOeffect = tissueDelta - delta.LOPO)
+
+
+#Checks (allowing a 1e-6 margin)
+stopifnot(
+  all(is.finite(lopohpi$HPI.ant)),
+  all(is.finite(lopohpi$HPI.post)),
+  all(abs(lopohpi$HPI.post - lopohpi$HPI.ant - lopohpi$tissueDelta) < 1e-6))
+
+for(v in c("HPI.ant.LOPO", "HPI.post.LOPO")) {
+  
+  vals = lopohpi[[v]]
+  vals = vals[is.finite(vals)]
+  stopifnot(
+    all(vals >= 1 - 1e-6),
+    all(vals <= 13 + 1e-6))
+  
+}
+
+lopohpi %>% #Should return a 0 row tibble
+  filter(
+    !is.finite(delta.LOPO)) %>%
+  dplyr::select(
+    devstage, resolution, comparison, populationLabel, sample.ant, sample.post, remaining.ant, remaining.post)
+
+
+#Plot LOPO effects on HPI
+for(i in c("celltype", "lineage", "broad")) {
+  
+  plotdata = lopohpi %>%
+    filter(
+      resolution == i,
+      is.finite(LOPOeffect)) %>%
+    mutate(
+      devstage = factor(devstage, levels = c("embryo", "adult")),
+      populationLabel = factor(populationLabel, levels = rev(levels(contribution$populationLabel))))
+  
+  if(nrow(plotdata) == 0) next
+  
+  lopoplot = ggplot(plotdata,
+                      aes(x = LOPOeffect, y = populationLabel, color = devstage)) +
+    geom_vline(
+      xintercept = 0,
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      position = position_jitter(width = 0, height = 0.15),
+      size = 2.5) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("LOPO positional HPI - ", i),
+      x = "Original delta HPI - LOPO delta HPI",
+      y = NULL,
+      color = "Developmental stage") +
+    theme_bw()
+  
+  if(i == "celltype") {
+    lopoplot = lopoplot +
+      facet_wrap(
+        ~devstage + comparison,
+        scales = "free_y",
+        ncol = 2)
+  } else {
+    lopoplot = lopoplot +
+      facet_wrap(
+        ~comparison,
+        scales = "free_y")
+  }
+  
+  ggsave(file.path(lopoDir, paste0(i, "_LOPO_HPI.pdf")), lopoplot, width = 8, height = 8)
+  
+}
 
 
 
