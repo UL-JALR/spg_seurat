@@ -1935,7 +1935,9 @@ for(i in c("celltype", "lineage", "broad")) {
   
 }
 
-
+#Saving objects
+saveRDS(lopohpi, file.path(objDir, "crossstage_LOPO_HPI.rds"))
+write.xlsx(lopohpi, file.path(lopoDir, "LOPO_HPI.xlsx"))
 
 
 
