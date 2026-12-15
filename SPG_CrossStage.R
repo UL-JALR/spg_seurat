@@ -2144,3 +2144,112 @@ saveRDS(lopoCountCheck, file.path(objDir, "crossstage_LOPO_countcheck.rds"))
 write.xlsx(lopoCountCheck, file.path(lopoDir, "LOPO_count_validation.xlsx"))
 
 
+#LOPO collinearity assessment
+lopocol = lopoFC %>%
+  filter(
+    grepl("^HOX[ABCD]([1-9]|1[0-3])$", gene),
+    CPM.ant.original > 0 | CPM.post.original > 0,
+    is.finite(log2FC.original),
+    is.finite(log2FC)) %>%
+  mutate(
+    paralog = as.numeric(sub("^HOX[A-D]", "", gene))) %>%
+  group_by(
+    devstage, resolution, population, populationLabel, comparison, sample.ant, sample.post) %>%
+  filter(
+    n() >= colmingenes) %>%
+  summarise(
+    nGenes = n(),
+    nDetected.LOPO = sum(CPM.ant > 0 | CPM.post > 0),
+    rho.original = if(n_distinct(paralog) > 1 && n_distinct(log2FC.original) > 1) {
+      cor(paralog, log2FC.original, method = "spearman")} else {NA_real_},
+    rho.LOPO = if(n_distinct(paralog) > 1 && n_distinct(log2FC) > 1) {
+      cor(paralog, log2FC, method = "spearman")} else {NA_real_},
+    slope.original = if(n_distinct(paralog) > 1) {
+      unname(coef(lm(log2FC.original ~ paralog))[2])} else {NA_real_},
+    slope.LOPO = if(n_distinct(paralog) > 1) {
+      unname(coef(lm(log2FC ~ paralog))[2])} else {NA_real_},
+    .groups = "drop") %>%
+  mutate(
+    LOPOrho = rho.original - rho.LOPO,
+    LOPOslope = slope.original - slope.LOPO,
+    lostGenes = nGenes, nDetected.LOPO)
+
+lopocolcheck = lopocol %>% #Check that collinearity values are equal for each comparison
+  group_by(
+    devstage, comparison, sample.ant, sample.post) %>%
+  summarise(
+    nRho = n_distinct(rho.original),
+    nSlope = n_distinct(slope.original),
+    nGenesets = n_distinct(nGenes),
+    .groups = "drop")
+
+stopifnot(
+  all(lopocolcheck$nRho == 1),
+  all(lopocolcheck$nSlope == 1),
+  all(lopocolcheck$nGenesets == 1))
+
+lopocol %>% #Ideally this is 0
+  filter(
+    nDetected.LOPO < colmingenes |
+      !is.finite(LOPOrho) |
+      !is.finite(LOPOslope)) %>%
+      print(n = Inf)
+
+#Plot
+for(i in c("celltype", "lineage", "broad")) {
+  
+  for(m in c("LOPOrho", "LOPOslope")) {
+    
+    plotdata = lopocol %>%
+      filter(
+        resolution == i,
+        is.finite(.data[[m]])) %>%
+      mutate(
+        devstage = factor(devstage, levels = c("embryo", "adult")),
+        populationLabel = factor(populationLabel, levels = rev(levels(contribution$populationLabel))))
+    
+    if(nrow(plotdata) == 0) next
+    
+    metriclabel = if(m == "LOPOrho") {
+      "Spearman rho"} else {
+        "Collinearity slope"}
+    
+    lopocolplot = ggplot(plotdata,
+                         aes(x = .data[[m]], y = populationLabel, color = devstage)) +
+      geom_vline(
+        xintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        position = position_jitter(width = 0, height = 0.1),
+        size = 2.5) +
+      scale_color_manual(
+        values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+      labs(
+        title = paste0("LOPO collinearity - ", metriclabel, " - ", i),
+        x = paste0("Original ", metriclabel, " - LOPO ", metriclabel),
+        y = NULL,
+        color = "Developmental stage") +
+      theme_bw()
+    
+    if(i == "celltype") {
+      lopocolplot = lopocolplot +
+        facet_wrap(
+          ~devstage + comparison,
+          scales = "free_y",
+          ncol = 2)} else {
+            lopocolplot = lopocolplot +
+              facet_wrap(
+                ~comparison,
+                scales = "free_y")}
+    
+    ggsave(file.path(lopoDir, paste0(i, "_", m, ".pdf")), lopocolplot, width = 8, height = 8)
+    
+  }
+  
+}
+
+#Save it
+saveRDS(lopocol, file.path(objDir, "crossstage_LOPO_collinearity.rds"))
+write.xlsx(lopocol, file.path(lopoDir, "LOPO_collinearity.xlsx"))
+
