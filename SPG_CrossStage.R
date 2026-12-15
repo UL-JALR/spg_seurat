@@ -1665,8 +1665,9 @@ for(i in c("celltype", "lineage", "broad")) {
         scales = "free_x",
         space = "free_x") +
       scale_y_continuous(
-        limits = c(0,100),
         breaks = seq(0, 100, by = 25)) +
+      coord_cartesian(
+        ylim = c(0,100)) +
       scale_fill_manual(
         values = c(
           "#00468B", "#B8D24D", "#FD0000", "#5B4232",
@@ -1685,7 +1686,7 @@ for(i in c("celltype", "lineage", "broad")) {
       theme_bw() +
       theme(
         axis.text.x = element_text(angle = 25, hjust = 1)) 
-      
+    
     ggsave(file.path(contriDir, paste0(i, "_", c, "_HOX_contribution.pdf")), contribplot, width = 10, height = 8)
     
     
