@@ -1940,4 +1940,206 @@ saveRDS(lopohpi, file.path(objDir, "crossstage_LOPO_HPI.rds"))
 write.xlsx(lopohpi, file.path(lopoDir, "LOPO_HPI.xlsx"))
 
 
+###Further working towards defining cell populations disproportionately contributing to HPI differences between anatomical positions
+
+#Define a more exact sample removing function instead of quickly calculating LOPO HPI shares
+removePopulation = function(tisbulk, popbulk, popmeta, samp, pop) {
+  
+  original = as.numeric(tisbulk[, samp])
+  names(original) = rownames(tisbulk)
+  
+  if(pop == "Excluded / unassigned") {
+    groups = popmeta$group[popmeta$sample == samp]
+    remaining = Matrix::rowSums(popbulk[, groups, drop = FALSE])
+  } else {
+    groups = popmeta$group[popmeta$sample == samp & popmeta$population == pop]
+    stopifnot(length(groups) <= 1)
+    if(length(groups) == 0) {
+      remaining = original
+    } else {
+      remaining = original - as.numeric(popbulk[, groups])
+    }
+  }
+  
+  #Ensure no negative counts after subtraction
+  stopifnot(
+    all(remaining >= -1e-6), 
+    all(remaining <= original + 1e-6))
+  remaining = pmax(remaining, 0)
+  names(remaining) = rownames(tisbulk)
+  
+  return(remaining)
+  
+}
+
+#Get population removal fold changes
+lopoFClist = list()
+lopoCountCheckList = list()
+
+for(stage in c("embryo", "adult")) {
+  
+  message("LOPO count subtraction: ", stage)
+  
+  tisbulk = readRDS(file.path(objDir, paste0(stage, "_sample_aggregated.rds"))) #Get original tis level aggregated counts
+  hox = rownames(tisbulk)[grepl("^HOX[ABCD]([1-9]|1[0-3])$", rownames(tisbulk))]
+  keepgenes = intersect(rownames(tisbulk), union(spgs, hox))
+  paralog = as.numeric(sub("^HOX[A-D]", "", hox))
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    message(">>> Currently processing ", i)
+    
+    popbulk = readRDS(file.path(objDir, paste0(stage, "_", i, "_aggregated.rds")))
+    popmeta = readRDS(file.path(objDir, paste0(stage, "_", i, "_metadata.rds")))
+    
+    #Check that tis and pop matrices are aligned
+    stopifnot(
+      !anyDuplicated(rownames(tisbulk)),
+      !anyDuplicated(rownames(popbulk)),
+      setequal(rownames(tisbulk), rownames(popbulk)),
+      identical(colnames(popbulk), popmeta$group))
+    
+    popbulk = popbulk[rownames(tisbulk), , drop = FALSE]
+    
+    #Get comparisons from existing lopohpi
+    loposub = lopohpi %>%
+      filter(
+        devstage == stage,
+        resolution == i)
+    
+    for(j in seq_len(nrow(loposub))) {
+      
+      ant = loposub$sample.ant[j]
+      post = loposub$sample.post[j]
+      pop = as.character(loposub$population[j])
+      
+      stopifnot(
+        ant %in% colnames(tisbulk),
+        post %in% colnames(tisbulk))
+      
+      #Remove pops in both locations
+      antcounts = removePopulation(tisbulk, popbulk, popmeta, ant, pop)
+      postcounts = removePopulation(tisbulk, popbulk, popmeta, post, pop)
+      
+      #Remaining library/HOX sizes/counts
+      antlib = sum(antcounts)
+      postlib = sum(postcounts)
+      anthox = sum(antcounts[hox])
+      posthox = sum(postcounts[hox])
+      
+      #Calculate HPI separately as validation
+      anthpi = if(anthox > 0) {
+        sum(antcounts[hox] * paralog) / anthox
+      } else {
+        NA_real_
+      }
+      
+      posthpi = if(posthox > 0) {
+        sum(postcounts[hox] * paralog) / posthox
+      } else {
+        NA_real_
+      }
+      
+      #Store validation
+      lopoCountCheckList[[length(lopoCountCheckList) + 1]] = data.frame(
+        devstage = stage,
+        resolution = i,
+        population = pop,
+        populationLabel = loposub$populationLabel[j],
+        comparison = loposub$comparison[j],
+        sample.ant = ant,
+        sample.post = post,
+        library.ant = antlib,
+        library.post = postlib,
+        libraryFraction.ant = antlib / (sum(tisbulk[, ant])),
+        libraryFraction.post = postlib / sum(tisbulk[, post]),
+        HOX.ant = anthox,
+        HOX.post = posthox,
+        HPI.ant = anthpi,
+        HPI.post = posthpi,
+        deltahpi = posthpi - anthpi,
+        expectedHPI.ant = loposub$HPI.ant.LOPO[j],
+        expectedHPI.post = loposub$HPI.post.LOPO[j],
+        expectedDelta = loposub$delta.LOPO[j])
+      
+      #Skip comparisons with no remaining expression
+      if(antlib == 0 || postlib == 0) next
+      
+      #Recalculate CPM using full remaining library 
+      antcpm = antcounts[keepgenes] / antlib * 1e6
+      postcpm = postcounts[keepgenes] / postlib * 1e6
+      
+      #Recalculate CPM for identical genes
+      origantcpm = as.numeric(tisbulk[keepgenes, ant]) / sum(tisbulk[, ant]) * 1e6
+      origpostcpm = as.numeric(tisbulk[keepgenes, post]) / sum(tisbulk[, post]) * 1e6
+      
+      #Store original and LOPO FCs
+      lopoFClist[[length(lopoFClist) + 1]] = data.frame(
+        gene = keepgenes,
+        devstage = stage,
+        resolution = i,
+        population = pop,
+        populationLabel = loposub$populationLabel[j],
+        comparison = loposub$comparison[j],
+        sample.ant = ant,
+        sample.post = post,
+        CPM.ant.original = origantcpm,
+        CPM.post.original = origpostcpm,
+        CPM.ant = as.numeric(antcpm),
+        CPM.post = as.numeric(postcpm),
+        log2FC.original = log2((origpostcpm + 1) / (origantcpm + 1)),
+        log2FC = log2((postcpm + 1) / (antcpm + 1)),
+        row.names = NULL)
+      
+    }
+    
+  }
+  
+}
+
+lopoFC = bind_rows(lopoFClist)
+lopoCountCheck = bind_rows(lopoCountCheckList)
+
+
+##Validate against previous LOPO HPI
+lopoCountCheck = lopoCountCheck %>%
+  mutate(
+    difference.ant = HPI.ant - expectedHPI.ant,
+    difference.post = HPI.post - expectedHPI.post,
+    difference.delta = deltahpi - expectedDelta)
+
+#Check that missing values match
+stopifnot(
+  all(is.na(lopoCountCheck$HPI.ant) == is.na(lopoCountCheck$expectedHPI.ant)),
+  all(is.na(lopoCountCheck$HPI.post) == is.na(lopoCountCheck$expectedHPI.post)))
+
+#Check agreement between calculation methods
+stopifnot(
+  all(abs(lopoCountCheck$difference.ant) < 1e-6, na.rm = TRUE),
+  all(abs(lopoCountCheck$difference.post) < 1e-6, na.rm = TRUE),
+  all(abs(lopoCountCheck$difference.delta) < 1e-6, na.rm = TRUE))
+
+#Check max difference (ideally close to 0)
+lopoCountCheck %>%
+  summarise(
+    maxDifference.ant = max(abs(difference.ant), na.rm = TRUE),
+    maxDifference.post = max(abs(difference.post), na.rm = TRUE),
+    maxDifference.delta = max(abs(difference.delta), na.rm = TRUE))
+
+#Check where removal leaves no remaining expression (ideally 0)
+lopoCountCheck %>%
+  filter(
+    library.ant == 0 | library.post == 0 | HOX.ant == 0 | HOX.post == 0)
+
+#Check where a large section of the library was removed (ideally 0)
+lopoCountCheck %>%
+  filter(
+    libraryFraction.ant < 0.1 | libraryFraction.post < 0.1)
+
+
+#Save everything
+saveRDS(lopoFC, file.path(objDir, "crossstage_LOPO_geneFC.rds"))
+saveRDS(lopoCountCheck, file.path(objDir, "crossstage_LOPO_countcheck.rds"))
+write.xlsx(lopoCountCheck, file.path(lopoDir, "LOPO_count_validation.xlsx"))
+
 
