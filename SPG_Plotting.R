@@ -92,7 +92,7 @@ safeHeat = function(x) {
 }
 
 ###Defining full devstage specific plotting function to be applied to both embryo and adult data
-#plotfunc = function(devstage) {
+plotfunc = function(devstage) {
   
   #Define prefix
   prefix = paste0(devstage, "_")
@@ -543,7 +543,7 @@ safeHeat = function(x) {
   TBtags = orderTags(dpTB2$tag, tissuesTB)
   dpTB2$tag = factor(dpTB2$tag, levels = TBtags)
   
-  ULtags = orderTags(dpUL2$tag, tissuesUL)
+  ULtags = orderTags(dpUL2$tag, c("EmbUp", "EmbLo"))
   dpUL2$tag = factor(dpUL2$tag, levels = ULtags)
   
   
@@ -956,6 +956,7 @@ safeHeat = function(x) {
   hoxFC = hoxFC %>%
     left_join(
       deltapost %>% dplyr::select(sample.ant, sample.post), by = c("sample.ant", "sample.post"))
+  maxAbs = max(abs(hoxFC$log2FC), na.rm = TRUE)
   
   l2fcheat = ggplot(hoxFC, aes(x = contrast, y = gene, fill = log2FC)) +
     geom_tile(
@@ -963,20 +964,18 @@ safeHeat = function(x) {
     facet_grid(
       . ~ comparison,
       scales = "free_x",
-      space = "free_x"
-    ) +
+      space = "free_x") +
     scale_fill_gradient2(
       low = "#001158",
       mid = "white",
       high = "#AD002A",
-      midpoint = 0
-    ) +
+      midpoint = 0,
+      limits = c(-maxAbs, maxAbs)) +
     labs(
       x = NULL,
       y = NULL,
       fill = "log2FC",
-      title = paste0("Positional HOX expression in ", devstage, " tissue")
-    ) + 
+      title = paste0("Positional HOX expression in ", devstage, " tissue")) + 
     theme_classic() +
     RotatedAxis()
   
@@ -1232,6 +1231,7 @@ safeHeat = function(x) {
       pophoxSub = pophoxFC %>% filter(population == p)
       pophoxSub$gene = factor(pophoxSub$gene, levels = rev(HOXgenes))
       pophoxSubExpressed = pophoxSub %>% filter(CPM.ant > 0 | CPM.post > 0)
+      maxAbs = max(abs(pophoxSubExpressed$log2FC), na.rm = TRUE)
       
       #Heatmap
       popl2fcheat = ggplot(pophoxSubExpressed,
@@ -1247,8 +1247,8 @@ safeHeat = function(x) {
           low = "#001158",
           mid = "white",
           high = "#AD002A",
-          midpoint = 0
-        ) +
+          midpoint = 0,
+          limits = c(-maxAbs, maxAbs)) +
         labs(
           x = NULL,
           y = NULL,
@@ -1456,30 +1456,30 @@ safeHeat = function(x) {
 
 
   
-#}
+}
 
 
 
 #!#!#!#!#!#!#!#!#!#!#
 #TEMPORARY CODE TO RUN LOCALLY
-prefix = paste0("adult", "_")
-seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
-markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-devstage = "adult"
+#prefix = paste0("adult", "_")
+#seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
+#markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
+#devstage = "adult"
 #!#!#!#!#!#!#!#!#!#!#
 # 
 # ###Run function for both the embryo and adult data
-# for(i in c("embryo", "adult")) {
-# 
-#   prefix = paste0(i, "_")
-#   seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
-#   markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
-# 
-#   if(file.exists(seurat) && file.exists(markers)) {
-#     plotfunc(i)
-#   }
-# 
-# }
+ for(i in c("embryo", "adult")) {
+ 
+   prefix = paste0(i, "_")
+   seurat = file.path(outdir, "SeuratOBJs", paste0(prefix, "UM.rds"))
+   markers = file.path(outdir, "SeuratOBJs", paste0(prefix, "markers.rds"))
+ 
+   if(file.exists(seurat) && file.exists(markers)) {
+     plotfunc(i)
+   }
+ 
+ }
 
 
 
