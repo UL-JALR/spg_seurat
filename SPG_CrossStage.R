@@ -2253,3 +2253,213 @@ for(i in c("celltype", "lineage", "broad")) {
 saveRDS(lopocol, file.path(objDir, "crossstage_LOPO_collinearity.rds"))
 write.xlsx(lopocol, file.path(lopoDir, "LOPO_collinearity.xlsx"))
 
+
+
+#LOPO concordanxe
+lopoconlist = list()
+
+for(i in c("lineage", "broad")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    message("LOPO concordance: ", i, " - ", c)
+    
+    subFC = lopoFC %>%
+      filter(
+        resolution == i,
+        comparison == c)
+    
+    shared = intersect(unique(subFC$population[subFC$devstage == "adult"]), unique(subFC$population[subFC$devstage == "embryo"]))
+    
+    for(p in shared) {
+      
+      removalCheck = lopoCountCheck %>%
+        filter(
+          resolution == i,
+          comparison == c,
+          population == p)
+      
+      if(any(removalCheck$library.ant == 0 | removalCheck$library.post == 0)) next
+      
+      original = crossFC %>% #Whole tis FCs
+        filter(
+          comparison == c) %>%
+        transmute(
+          devstage = as.character(devstage),
+          sample.ant,
+          sample.post,
+          gene,
+          originalFC = log2FC)
+      
+      removed = subFC %>% #Recalculated FCs after pop removal
+        filter(
+          population == p) %>%
+        transmute(
+          devstage = as.character(devstage),
+          sample.ant,
+          sample.post,
+          gene,
+          removedFC = log2FC)
+      
+      removalpairs = removalCheck %>% #Sample pairs in which removal was done
+        transmute(
+          devstage = as.character(devstage),
+          sample.ant,
+          sample.post,
+          removalPerformed = TRUE) %>%
+        distinct()
+        
+      #Perform per geneset
+      for(g in c("HOX", "SPGs", "SPGs_noHOX")) {
+        
+        keepgenes = generanks %>%
+          filter(
+            resolution == "tissue",
+            comparison == c,
+            geneset == g) %>%
+          pull(
+            gene) %>%
+          unique()
+        
+        if(length(keepgenes) < concordancemingenes) next
+        
+        condata = original %>% #Combine original and LOPO expression
+          filter(
+            gene %in% keepgenes) %>%
+          left_join(
+            removed,
+            by = c("devstage", "sample.ant", "sample.post", "gene")) %>%
+          left_join(
+            removalpairs,
+            by = c("devstage", "sample.ant", "sample.post"))
+        
+        #Check that removals have corresponding FCs
+        stopifnot(!any(is.na(condata$removedFC) & !is.na(condata$removalPerformed)))
+        
+        condata = condata %>% #Retain original FC if population is absent
+          mutate(
+            removedFC = coalesce(removedFC, originalFC))
+        
+        #Take adult averages and keep embryo comparison (3v1 sample)
+        condata = condata %>%
+          group_by(
+            gene, devstage) %>%
+          summarise(
+            originalFC = mean(originalFC),
+            removedFC = mean(removedFC),
+            .groups = "drop") %>%
+          pivot_wider(
+            names_from = devstage,
+            values_from = c(originalFC, removedFC))
+        
+        #Calculate original and LOPO concordance
+        lopocon = condata %>%
+          summarise(
+            resolution = i,
+            population = p,
+            comparison = c,
+            geneset = g,
+            nGenes = n(),
+            rho.original = cor(originalFC_embryo, originalFC_adult, method = "spearman"),
+            rho.LOPO = cor(removedFC_embryo, removedFC_adult, method = "spearman"),
+            pearson.original = cor(originalFC_embryo, originalFC_adult, method = "pearson"),
+            pearson.LOPO = cor(removedFC_embryo, removedFC_adult, method = "pearson"),
+            agreement.original = mean(sign(originalFC_embryo) == sign(originalFC_adult)) * 100,
+            agreement.LOPO = mean(sign(removedFC_embryo) == sign(removedFC_adult)) * 100) %>%
+          mutate(
+            LOPOrho = rho.original - rho.LOPO,
+            LOPOpearson = pearson.original - pearson.LOPO,
+            LOPOagreement = agreement.original - agreement.LOPO)
+          
+        lopoconlist[[length(lopoconlist) + 1]] = lopocon
+        
+      }
+      
+    }
+    
+  }
+  
+}
+
+lopoconcordance = bind_rows(lopoconlist)
+
+#Validate against original concordance by checking that difference is minute
+lopoconcheck = lopoconcordance %>%
+  left_join(
+    concordance %>% 
+      filter(
+        resolution == "tissue") %>%
+      dplyr::select(
+        comparison, geneset, rho, pearson, agreement),
+    by = c("comparison", "geneset")) %>%
+  mutate(
+    difference.rho = rho.original - rho,
+    difference.pearson = pearson.original - pearson,
+    difference.agreement = agreement.original - agreement)
+
+stopifnot(
+  all(abs(lopoconcheck$difference.rho) < 1e-6),
+  all(abs(lopoconcheck$difference.pearson) < 1e-6),
+  all(abs(lopoconcheck$difference.agreement) < 1e-6))
+
+lopoconcordance %>% #Check for undefined, should return 0
+  filter(
+    !is.finite(LOPOrho) |
+    !is.finite(LOPOpearson) |
+    !is.finite(LOPOagreement)) %>%
+  print(n = Inf)
+
+#Plot LOPO concordance
+for(i in c("lineage", "broad")) {
+  
+  for(m in c("LOPOrho", "LOPOpearson", "LOPOagreement")) {
+    
+    plotdata = lopoconcordance %>%
+      filter(
+        resolution == i,
+        is.finite(.data[[m]])) %>%
+      mutate(
+        geneset = factor(geneset, levels = c("HOX", "SPGs", "SPGs_noHOX")))
+    
+    if(nrow(plotdata) == 0) next
+    
+    metriclabel = switch(
+      m,
+      LOPOrho = "Spearman rho",
+      LOPOpearson = "Pearson correlation",
+      LOPOagreement = "Directional agreement (%)")
+    
+    lopoconplot = ggplot(plotdata,
+                         aes(x = .data[[m]], y = population, color = geneset)) +
+      geom_vline(
+        xintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        position = position_dodge(width = 0.6, reverse = TRUE),
+        size = 2.5) +
+      facet_wrap(
+        ~comparison,
+        scales = "free_y") +
+      scale_color_manual(
+        values = genesetcols) +
+      labs(
+        title = paste0("LOPO concordance - ", i),
+        x = paste0("Original - LOPO ", metriclabel),
+        y = NULL,
+        color = "Gene set") +
+      theme_bw()
+    
+    ggsave(file.path(lopoDir, paste0(i, "_", m, ".pdf")), lopoconplot, width = 8, height = 8)
+    
+  }
+  
+}
+
+#Save results
+saveRDS(lopoconcordance, file.path(objDir, "crossstage_LOPO_concordance.rds"))
+write.xlsx(lopoconcordance, file.path(lopoDir, "LOPO_concordance.xlsx"))
+
+
+
+
