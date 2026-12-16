@@ -90,6 +90,10 @@ lopoDir = file.path(crossDir, "LOPO")
 if (!dir.exists(lopoDir)) {
   dir.create(lopoDir, recursive = TRUE)}
 
+abunDir = file.path(crossDir, "Abundance")
+if (!dir.exists(abunDir)) {
+  dir.create(abunDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -2459,6 +2463,200 @@ for(i in c("lineage", "broad")) {
 #Save results
 saveRDS(lopoconcordance, file.path(objDir, "crossstage_LOPO_concordance.rds"))
 write.xlsx(lopoconcordance, file.path(lopoDir, "LOPO_concordance.xlsx"))
+
+
+
+
+###Adding abundance analysis to see whether any populations contribute disproportionately to HOX enrichment and/or HPI
+abundlist = list()
+
+for(s in c("embryo", "adult")) {
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    #Get unfiltered counts
+    allcells = read.xlsx(file.path(outdir, "Annotation", paste0(s, "_cellcounts.xlsx")), sheet = i)
+    tiscells = allcells %>%
+      group_by(
+        sample) %>%
+      summarise(
+        tissueCells = sum(nCells),
+        .groups = "drop")
+    
+    #Get population pseudobulked cells
+    popcells = readRDS(file.path(objDir, paste0(s, "_", i, "_metadata.rds"))) %>%
+      transmute(
+        sample,
+        population = as.character(population),
+        nCells)
+    
+    #Included and excluded cells per sample
+    includedcells = popcells %>%
+      group_by(
+        sample) %>%
+      summarise(
+        includedCells = sum(nCells),
+        .groups = "drop")
+    
+    excludedcells = tiscells %>%
+      left_join(
+        includedcells,
+        by = "sample") %>%
+      mutate(
+        includedCells = replace_na(includedCells, 0),
+        nCells = tissueCells - includedCells,
+        population = "Excluded / unassigned") %>%
+      dplyr::select(
+        sample, population, nCells)
+    
+    stopifnot(all(excludedcells$nCells >= 0))
+    
+    #Combine included and excluded populations
+    abunddata = bind_rows(popcells, excludedcells) %>%
+      left_join(
+        tiscells,
+        by = "sample") %>%
+      mutate(
+        devstage = s,
+        resolution = i,
+        cellShare = nCells / tissueCells,
+        cellPct = cellShare * 100)
+    
+    abundlist[[length(abundlist) + 1]] = abunddata
+    
+  }
+  
+}
+
+abundance = bind_rows(abundlist)
+
+#Check that these add up to 100%
+abundancecheck = abundance %>%
+  group_by(
+    devstage, resolution, sample) %>%
+  summarise(
+    reconstructedCells = sum(nCells),
+    originalCells = dplyr::first(tissueCells),
+    totalShare = sum(cellShare),
+    .groups = "drop")
+
+stopifnot(
+  all(abundancecheck$reconstructedCells == abundancecheck$originalCells),
+  all(abs(abundancecheck$totalShare - 1) < 1e-6))
+print(abundancecheck, n = Inf)
+
+#Combine relative HOX contribution and abundance
+abundkeys = c("devstage", "resolution", "sample", "population")
+
+stopifnot(
+  !anyDuplicated(abundance[, abundkeys]),
+  !anyDuplicated(contribution[, abundkeys]))
+
+hoxenrichment = contribution %>%
+  left_join(
+    abundance,
+    by = abundkeys) %>%
+  mutate(
+    HOXenrichment = ifelse(cellShare > 0, HOXshare / cellShare, NA_real_),
+    HOXexcess = HOXpct - cellPct,
+    HOXperCell = ifelse(nCells > 0, totalHOX / nCells, NA_real_))
+
+stopifnot(
+  nrow(hoxenrichment) == nrow(contribution),
+  !anyNA(hoxenrichment$nCells),
+  !anyNA(hoxenrichment$tissueCells),
+  all(hoxenrichment$nCells > 0 | abs(hoxenrichment$totalHOX) < 1e-6))
+
+#Plot relative abundance vs HOX contribution
+for(i in c("celltype", "lineage", "broad")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    plotdata = hoxenrichment %>%
+      filter(
+        resolution == i,
+        comparison == c,
+        tissueHOX > 0,
+        nCells > 0)
+    
+    if(nrow(plotdata) == 0) next
+    
+    abundplot = ggplot(plotdata,
+                       aes(x = cellPct, y = HOXpct, color = populationLabel)) +
+      geom_abline(
+        intercept = 0,
+        slope = 1,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        size = 2.5,
+        alpha = 0.8) +
+      facet_grid(
+        devstage ~ position) +
+      expand_limits(
+        x = 0,
+        y = 0) +
+      scale_color_manual(
+        values = c(
+          "#00468B", "#B8D24D", "#FD0000", "#5B4232",
+          "#76C8DC", "#792244", "#FAB158", "#0A7C2E", "#5C298F",
+          "#DEB8A1", "#0099B4", "#E67E74", "#5377A7", "#42C1BB",
+          "#AD002A", "#EDE447", "#6C6DA4", "#28AA6C", "#FDAF91",
+          "#3B81AB", "#AE8691", "#76D1B1", "#925E9F", "#FF7777",
+          "#4C4E4E", "#759EDD", "#CE9573", "#0F8074", "#AD556B",
+          "#B09F91", "pink", "black", "violet")) +
+      coord_equal() +
+      theme_bw()
+    
+    if(i == "celltype") {
+      abundplot = abundplot +
+        labs(
+          title = paste0("Relative HOX contribution versus population abundance - ", i, " - ", c),
+          x = "Relative cell abundance (%)",
+          y = "Relative HOX contribution (%)",
+          color = "Population (embryo + adult, check color/number combination)")
+    } else {
+      abundplot = abundplot +
+        labs(
+          title = paste0("Relative HOX contribution versus population abundance - ", i, " - ", c),
+          x = "Relative cell abundance (%)",
+          y = "Relative HOX contribution (%)",
+          color = "Population")
+    }
+    
+    if(i == "celltype" | i == "broad") {
+      abundplot = abundplot +
+        geom_text_repel(
+          aes(label = sub(" .*", "", populationLabel)),
+          size = 2.5,
+          max.overlaps = Inf,
+          show.legend = FALSE)
+      
+    } else {
+      abundplot = abundplot +
+        geom_text_repel(
+          aes(label = populationLabel),
+          size = 2.5,
+          max.overlaps = Inf,
+          show.legend = FALSE)
+      
+    }
+    
+    ggsave(file.path(abunDir, paste0(i, "_", c, "_HOX_abundance.pdf")), abundplot, width = 16, height = 16)
+    
+  }
+  
+}
+
+#Plot HOX enrichment
+
+
+
+
+
+
+
+
 
 
 
