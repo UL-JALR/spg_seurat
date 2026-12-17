@@ -1119,6 +1119,16 @@ plotfunc = function(devstage) {
     popdelta$devstage = devstage
     popdelta$resolution = i
     
+    #Calculating mean delta HPIs per population and comparison, and through structuring also per devstage and resolutio
+    popdelta = popdelta %>%
+      group_by(
+        population, comparison) %>%
+      mutate(
+        meanDeltaHPI = mean(delta[is.finite(delta)]),
+        sdDeltaHPI = sd(delta[is.finite(delta)]),
+        nPairs = sum(is.finite(delta))) %>%
+      ungroup()
+    
     #Save it
     saveRDS(popdelta, file = file.path(outdir, "SeuratOBJs", paste0(prefix, i, "_deltapost.rds")))
     
