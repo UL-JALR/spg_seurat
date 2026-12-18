@@ -2454,7 +2454,7 @@ for(i in c("lineage", "broad")) {
         color = "Gene set") +
       theme_bw()
     
-    ggsave(file.path(lopoDir, paste0(i, "_", m, ".pdf")), lopoconplot, width = 8, height = 8)
+    ggsave(file.path(lopoDir, paste0(i, "_concordance_", m, ".pdf")), lopoconplot, width = 8, height = 8)
     
   }
   
@@ -2650,10 +2650,444 @@ for(i in c("celltype", "lineage", "broad")) {
 
 
 #Plot HOX enrichment
+for(i in c("celltype", "lineage", "broad")) {
+  
+  plotdata = hoxenrichment %>%
+    filter(
+      resolution == i,
+      !is.na(comparison),
+      is.finite(HOXenrichment)) %>%
+    mutate(
+      populationLabel = factor(populationLabel, levels = rev(levels(contribution$populationLabel))))
+  
+  if(nrow(plotdata) == 0) next
+  
+  enrichplot = ggplot(plotdata,
+                      aes(x = HOXenrichment, y = populationLabel, color = devstage)) +
+    geom_vline(
+      xintercept = 1,
+      linetype = "dashed",
+      color = "grey30") +
+    geom_point(
+      position = position_jitter(width = 0, height = 0.1),
+      size = 2.5) +
+    scale_color_manual(
+      values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+    labs(
+      title = paste0("HOX expression enrichment - ", i),
+      x = "HOX contribution / Cell abundance",
+      y = NULL,
+      color = "Developmental stage") +
+    theme_bw()
+  
+  if(i == "celltype") {
+    enrichplot = enrichplot +
+      facet_wrap(
+        ~devstage + comparison + position,
+        scales = "free",
+        ncol = 4)
+  } else {
+    enrichplot = enrichplot +
+      facet_wrap(
+        ~comparison + position,
+        scales = "free",
+        ncol = 2)}
+  
+  ggsave(file.path(abunDir, paste0("HOX_enrichment_", i, ".pdf")), enrichplot, width = 16, height = 8)
+  
+}
+
+#Save 
+saveRDS(abundance, file.path(objDir, "crossstage_population_abundance.rds"))
+saveRDS(hoxenrichment, file.path(objDir, "crossstage_HOX_enrichment.rds"))
+write.xlsx(list(Abundance = abundance, HOX_enrichment = hoxenrichment, Validation = abundancecheck), file.path(abunDir, "HOX_enrichment.xlsx"))
+
+#Included to inspect excluded cell types since they may show up quite strongly - check whether any look suspicious
+#Can # this if not desired anymore, just a check that high enrichment does not necessarily mean high effect on metrics of interest
+hoxenrichment %>%
+  filter(
+    population == "Excluded / unassigned") %>%
+  dplyr::select(
+    devstage, resolution, sample, nCells, cellPct, HOXpct, HOXenrichment) %>%
+  arrange(
+    desc(HOXenrichment)) %>%
+  print(n = Inf)
+
+lopohpi %>%
+  filter(
+    population == "Excluded / unassigned") %>%
+  dplyr::select(
+    devstage, resolution, comparison, sample.ant, sample.post, share.ant, share.post, tissueDelta, delta.LOPO, LOPOeffect) %>%
+  arrange(
+    desc(abs(LOPOeffect))) %>%
+  print(n = Inf)
+
+lopocol %>%
+  filter(
+    population == "Excluded / unassigned") %>%
+  dplyr::select(
+    devstage, resolution, comparison, sample.ant, sample.post, LOPOrho, LOPOslope) %>%
+  arrange(
+    desc(abs(LOPOrho))) %>%
+  print(n = Inf)
 
 
 
+###Abundance vs positional influence
+#Calculating abundance per anatomical position
+#<><<><> DISCUSS WITH BO since we want the abundance for every comparison, that means picking 1 abundance for 2 locations
+#I now use mean so the comparison is biased towards neither side, not sure if he agrees
 
+pairkeys = c("devstage", "resolution", "population", "comparison", "sample.ant", "sample.post")
+
+#Relative abundance per sample
+abundsub = abundance %>%
+  dplyr::select(
+    devstage, resolution, population, sample, nCells, cellPct)
+
+#Combine anterior and posterior abundances ><><><><> see comment above about discussing with Bo
+pairabundance = lopohpi %>%
+  mutate(
+    devstage = as.character(devstage),
+    population = as.character(population)) %>%
+  left_join(
+    abundsub %>% dplyr::rename(
+      sample.ant = sample,
+      nCells.ant = nCells,
+      cellPct.ant = cellPct),
+    by = c("devstage", "resolution", "population", "sample.ant")) %>%
+  left_join(
+    abundsub %>% dplyr::rename(
+      sample.post = sample,
+      nCells.post = nCells,
+      cellPct.post = cellPct),
+    by = c("devstage", "resolution", "population", "sample.post")) %>%
+  mutate(
+    retained.ant = !is.na(nCells.ant),
+    retained.post = !is.na(nCells.post),
+    nCells.ant = replace_na(nCells.ant, 0),
+    nCells.post = replace_na(nCells.post, 0),
+    cellPct.ant = replace_na(cellPct.ant, 0),
+    cellPct.post = replace_na(cellPct.post, 0),
+    meanCellPct = (cellPct.ant + cellPct.post) / 2,
+    deltaCellPct = cellPct.post - cellPct.ant,
+    meanHOXpct = ((share.ant + share.post) / 2) * 100,
+    meanHOXenrichment = ifelse(meanCellPct > 0, meanHOXpct / meanCellPct, NA_real_))
+
+#Validate that abundance should total at 100
+stopifnot(
+  nrow(pairabundance) == nrow(lopohpi),
+  !anyDuplicated(pairabundance[, pairkeys]),
+  all(pairabundance$meanCellPct >= 0),
+  all(pairabundance$meanCellPct <= 100))
+
+pairabundcheck = pairabundance %>%
+  group_by(
+    devstage, resolution, comparison, sample.ant, sample.post) %>%
+  summarise(
+    anterior = sum(cellPct.ant),
+    posterior = sum(cellPct.post),
+    meanAbundance = sum(meanCellPct),
+    meanHOX = sum(meanHOXpct),
+    .groups = "drop")
+
+stopifnot(
+  all(abs(pairabundcheck$anterior - 100) < 1e-6),
+  all(abs(pairabundcheck$posterior - 100) < 1e-6),
+  all(abs(pairabundcheck$meanAbundance - 100) < 1e-6),
+  all(abs(pairabundcheck$meanHOX - 100) < 1e-6))
+
+print(pairabundcheck, n = Inf) #Should all be 100
+
+
+#Load positional metrics generated previously
+pophpilist = list()
+popcollist = list()
+
+for(s in c("embryo", "adult")) {
+  
+  for(i in c("celltype", "lineage", "broad")) {
+    
+    hpiData = readRDS(file.path(objDir, paste0(s, "_", i, "_deltapost.rds")))
+    colData = readRDS(file.path(objDir, paste0(s, "_collinearity_", i, ".rds")))
+    
+    pophpilist[[length(pophpilist) + 1]] = hpiData %>%
+      transmute(
+        devstage = s,
+        resolution = i,
+        population = as.character(population),
+        comparison,
+        sample.ant,
+        sample.post,
+        popDeltaHPI = delta)
+    
+    popcollist[[length(popcollist) + 1]] = colData %>%
+      transmute(
+        devstage = s,
+        resolution = i,
+        population = as.character(population),
+        comparison,
+        contrast,
+        popNGenes = nGenes,
+        popRho = ifelse(nGenes >= colmingenes, rho, NA_real_),
+        popSlope = ifelse(nGenes >= colmingenes, slope, NA_real_))
+    
+  }
+  
+}
+
+pophpi = bind_rows(pophpilist)
+popcol = bind_rows(popcollist)
+
+#Combine metrics and calculated abundances
+lopocolsub = lopocol %>%
+  transmute(
+    devstage = as.character(devstage),
+    resolution,
+    population = as.character(population),
+    comparison,
+    sample.ant,
+    sample.post,
+    LOPOrho,
+    LOPOslope)
+
+colkeys = c("devstage", "resolution", "population", "comparison", "contrast")
+
+stopifnot(
+  !anyDuplicated(pophpi[, pairkeys]),
+  !anyDuplicated(lopocolsub[, pairkeys]),
+  !anyDuplicated(popcol[, colkeys]))
+
+pairinfluence = pairabundance %>%
+  mutate(
+    contrast = paste(sample.ant, sample.post, sep = " -> ")) %>%
+  left_join(
+    pophpi,
+    by = pairkeys) %>%
+  left_join(
+    popcol,
+    by = colkeys) %>%
+  left_join(
+    lopocolsub,
+    by = pairkeys)
+
+stopifnot(
+  nrow(pairinfluence) == nrow(pairabundance),
+  !anyDuplicated(pairinfluence[, pairkeys]))
+
+print(
+  pairinfluence %>% dplyr::select(
+    devstage, resolution, comparison, population, meanCellPct, meanHOXpct, popDeltaHPI, popRho, popSlope, deltaCont, LOPOeffect, LOPOrho, LOPOslope),
+  n = 30)
+
+#Plot metrics
+influencemetrics = c(
+  popDeltaHPI = "Population delta HPI",
+  popRho = "Population collinearity rho",
+  popSlope = "Population collinearity slope",
+  LOPOeffect = "LOPO HPI effect",
+  LOPOrho = "LOPO collinearity rho",
+  LOPOslope = "LOPO collinearity slope")
+
+for(i in c("celltype", "lineage", "broad")) {
+  
+  for(m in names(influencemetrics)) {
+    
+    plotdata = pairinfluence %>%
+      filter(
+        resolution == i,
+        is.finite(.data[[m]]),
+        meanCellPct > 0) %>%
+      group_by(
+        devstage, comparison, population, populationLabel) %>%
+      summarise(
+        abundance = mean(meanCellPct),
+        effect = mean(.data[[m]]),
+        nPairs = n(),
+        .groups = "drop") %>%
+      mutate(
+        devstage = factor(devstage, levels = c("embryo", "adult")),
+        plotlabel = if(i == "celltype") {
+          sub(" .*", "", populationLabel)
+        } else {
+          as.character(populationLabel)})
+    
+    if(nrow(plotdata) == 0) next
+    
+    influenceplot = ggplot(plotdata,
+                           aes(x = abundance, y = effect, color = devstage)) +
+      geom_hline(
+        yintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        size = 2.5) +
+      facet_wrap(
+        ~devstage + comparison,
+        ncol = 2) +
+      scale_color_manual(
+        values = c("embryo" = "#001158", "adult" = "#AD002A")) +
+      expand_limits(
+        x = 0,
+        y = 0) +
+      labs(
+        title = paste0("Population abundance vs ", influencemetrics[[m]], " - ", i),
+        x = "Mean relative population abundance (%)",
+        y = influencemetrics[[m]]) +
+      theme_bw() +
+      theme(
+        legend.position = "none")
+    
+    if(i == "celltype") {
+      influenceplot = influenceplot +
+        geom_text_repel(
+          aes(label = populationLabel),
+          size = 2.5,
+          max.overlaps = Inf,
+          show.legend = FALSE)
+    } else {
+      influenceplot = influenceplot +
+        geom_text_repel(
+          aes(label = plotlabel),
+          size = 2.5,
+          max.overlaps = Inf,
+          show.legend = FALSE)
+    }
+    
+    ggsave(file.path(abunDir, paste0("abundance_", i, "_", m, ".pdf")), influenceplot, width = 12, height = 12)
+    
+  }
+  
+}
+
+
+
+###Abundance vs concordance
+#DISCUSS WITH BO - for this not only do we need to take the mean of the two locations to get 1 abundance, we also take the mean of
+#both developmental stages 
+
+#Get and check pairs
+totalpairs = crossFC %>%
+  mutate(
+    devstage = as.character(devstage)) %>%
+  distinct(
+    devstage, comparison, sample.ant, sample.post) %>%
+  dplyr::count(
+    devstage, comparison,
+    name = "totalpairs")
+
+expectedpairs = tidyr::crossing(
+  crossFC %>%
+    mutate(
+      devstage = as.character(devstage)) %>%
+    distinct(
+      devstage, comparison, sample.ant, sample.post), resolution = c("celltype", "lineage", "broad"))
+
+stopifnot(
+  nrow(anti_join(expectedpairs, pairabundance, by = c("devstage", "resolution", "comparison", "sample.ant", "sample.post"))) == 0)
+
+#Summarise stage specific population abundances
+stageabundance = pairabundance %>%
+  filter(
+    resolution %in% c("lineage", "broad")) %>%
+  group_by(
+    devstage, resolution, population, comparison) %>%
+  summarise(
+    summedAbundance = sum(meanCellPct),
+    summedHOX = sum(meanHOXpct),
+    nPairs = n(),
+    .groups = "drop") %>%
+  left_join(
+    totalpairs,
+    by = c("devstage", "comparison")) %>%
+  mutate(
+    meanCellPct = summedAbundance / totalpairs,
+    meanHOXpct = summedHOX / totalpairs)
+
+stopifnot(
+  !anyNA(stageabundance$totalpairs),
+  all(stageabundance$nPairs <= stageabundance$totalpairs))
+
+#Combine adult and embryonic abundances
+crossabundance = stageabundance %>%
+  dplyr::select(
+    devstage, resolution, population, comparison, meanCellPct, meanHOXpct) %>%
+  pivot_wider(
+    names_from = devstage,
+    values_from = c(meanCellPct, meanHOXpct)) %>%
+  mutate(
+    meanCellPct = (meanCellPct_adult + meanCellPct_embryo) / 2,
+    meanHOXpct = (meanHOXpct_adult + meanHOXpct_embryo) / 2)
+
+#Combine abundance with LOPO concordance
+crossinfluence = lopoconcordance %>%
+  left_join(
+    crossabundance,
+    by = c("resolution", "population", "comparison"))
+
+stopifnot(
+  nrow(crossinfluence) == nrow(lopoconcordance),
+  !anyNA(crossinfluence$meanCellPct))
+
+#Plot
+coninfluencemetrics = c(
+  LOPOrho = "LOPO Spearman correlation",
+  LOPOpearson = "LOPO Pearson correlation",
+  LOPOagreement = "LOPO Directional agreement (pp)")
+
+for(i in c("lineage", "broad")) {
+  
+  for(m in names(coninfluencemetrics)) {
+    
+    plotdata = crossinfluence %>%
+      filter(
+        resolution == i,
+        is.finite(.data[[m]]),
+        meanCellPct > 0) %>%
+      mutate(
+        geneset = factor(geneset, levels = c("HOX", "SPGs", "SPGs_noHOX")))
+    
+    if(nrow(plotdata) == 0) next
+    
+    coninfluenceplot = ggplot(plotdata,
+                              aes(x = meanCellPct, y = .data[[m]], color = geneset)) +
+      geom_hline(
+        yintercept = 0,
+        linetype = "dashed",
+        color = "grey30") +
+      geom_point(
+        size = 2.5) +
+      geom_text_repel(
+        aes(label = population),
+        size = 2.5,
+        max.overlaps = Inf,
+        show.legend = FALSE) +
+      facet_grid(
+        geneset ~ comparison) +
+      scale_color_manual(
+        values = genesetcols) +
+      expand_limits(
+        x = 0,
+        y = 0) +
+      labs(
+        title = paste0("Population abundance vs cross-stage influence - ", i),
+        x = "Mean relative population abundance across stages (%)",
+        y = coninfluencemetrics[[m]]) +
+      theme_bw() +
+      theme(
+        legend.position = "none")
+    
+    ggsave(file.path(abunDir, paste0("abundance_concordance_", i, "_", m, ".pdf")), coninfluenceplot, width = 12, height = 12)
+    
+  }
+  
+}
+
+#Save
+saveRDS(pairinfluence, file.path(objDir, "crossstage_pair_influence.rds"))
+saveRDS(crossinfluence, file.path(objDir, "crossstage_concordance_influence.rds"))
+write.xlsx(list(Pair_influence = pairinfluence, Cross_influence = crossinfluence, Stage_abundance = stageabundance, Validation = pairabundcheck), 
+           file.path(abunDir, "Population_influence.xlsx"))
 
 
 
