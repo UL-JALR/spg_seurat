@@ -94,6 +94,10 @@ abunDir = file.path(crossDir, "Abundance")
 if (!dir.exists(abunDir)) {
   dir.create(abunDir, recursive = TRUE)}
 
+popintDir = file.path(crossDir, "IntegratedContribution")
+if (!dir.exists(popintDir)) {
+  dir.create(popintDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -3089,6 +3093,236 @@ saveRDS(crossinfluence, file.path(objDir, "crossstage_concordance_influence.rds"
 write.xlsx(list(Pair_influence = pairinfluence, Cross_influence = crossinfluence, Stage_abundance = stageabundance, Validation = pairabundcheck), 
            file.path(abunDir, "Population_influence.xlsx"))
 
+
+
+###Combine population metrics into large informative integrated comparison figures
+
+#Set identifiers
+stagekeys = c("devstage", "resolution", "population", "comparison")
+comparisonkeys = c("devstage", "resolution", "comparison")
+samplepairkeys = c("devstage", "comparison", "sample.ant", "sample.post")
+
+#Populations represented by stage and comparison
+populations7 = pairinfluence %>%
+  distinct(
+    devstage, resolution, comparison, population, populationLabel)
+
+#Get tissue level collinearity metrics
+baselinecol = lopocol %>%
+  mutate(
+    devstage = as.character(devstage)) %>%
+  distinct(
+    devstage, comparison, sample.ant, sample.post, rho.original, slope.original) %>%
+  dplyr::rename(
+    baselineRho = rho.original,
+    baselineSlope = slope.original)
+
+stopifnot(
+  !anyDuplicated(baselinecol[, samplepairkeys]))
+
+#Check that every population has their original sample pairs
+paircomplete = populations7 %>%
+  inner_join(
+    expectedpairs,
+    by = comparisonkeys,
+    relationship = "many-to-many") %>%
+  left_join(
+    pairinfluence %>% dplyr::select(-populationLabel) %>% mutate(observed = TRUE),
+    by = pairkeys) %>%
+  left_join(
+    baselinecol,
+    by = samplepairkeys) %>%
+  mutate(
+    observed = replace_na(observed, FALSE))
+
+#Set contribution to zero if a population was not retained in either location
+zerometrics = c("cellPct.ant", "cellPct.post", "meanCellPct", "deltaCellPct", "meanHOXpct", "deltaCont", "LOPOeffect")
+
+paircomplete = paircomplete %>%
+  mutate(
+    across(all_of(zerometrics), ~if_else(observed, .x, 0)),
+    LOPOrho = if_else(!observed & is.finite(baselineRho), 0, LOPOrho),
+    LOPOslope = if_else(!observed & is.finite(baselineSlope), 0, LOPOslope))
+
+stopifnot(
+  !anyDuplicated(paircomplete[, pairkeys]),
+  sum(paircomplete$observed) == nrow(pairinfluence))
+
+#Summarise within stage metrics functions
+finiteMean = function(x) { #Mean of valid comparisons
+  
+  x = x[is.finite(x)]
+  if(length(x) == 0) return(NA_real_)
+  mean(x)
+  
+}
+
+completeMean = function(x) { #Require all comparisons to be valid
+  
+  if(any(!is.finite(x))) return(NA_real_)
+  mean(x)
+  
+}
+
+finiteSD = function(x) { #SD of valid comparisons
+  
+  x = x[is.finite(x)]
+  if(length(x) < 2) return(NA_real_)
+  sd(x)
+  
+}
+
+finiteN = function(x) { #Number of valid comparisons
+  
+  sum(is.finite(x))
+
+}
+
+intrinsicmetrics = c("popDeltaHPI", "popRho", "popSlope")
+contributionmetrics = c("cellPct.ant", "cellPct.post", "meanCellPct", "deltaCellPct", "meanHOXpct",
+                        "deltaCont", "LOPOeffect", "LOPOrho", "LOPOslope")
+
+stageSummary = paircomplete %>%
+  group_by(
+    devstage, resolution, comparison, population, populationLabel) %>%
+  summarise(
+    totalPiars = n(),
+    nPairsRemoved = sum(meanCellPct > 0),
+    across(
+      all_of(contributionmetrics),
+      list(mean = completeMean,
+           sd = finiteSD,
+           n = finiteN),
+      .names = "{.col}_{.fn}"),
+    across(
+      all_of(intrinsicmetrics),
+      list(mean = finiteMean,
+           sd = finiteSD,
+           n = finiteN),
+      .names = "{.col}_{.fn}"),
+    .groups = "drop") %>%
+  rename_with(
+    ~sub("_mean$", "", .x),
+    ends_with("_mean")) %>%
+  mutate(
+    meanHOXenrichment = ifelse(meanCellPct > 0, meanHOXpct / meanCellPct, NA_real_))
+
+#Require minimum of 2 valid adult comparisons
+for(m in intrinsicmetrics) {
+  
+  stageSummary[[m]][stageSummary[[paste0(m, "_n")]] < ifelse(stageSummary$devstage == "adult", 2, 1)] = NA_real_
+  
+}
+
+stageSummary = stageSummary %>%
+  arrange(
+    devstage, resolution, comparison, population)
+
+stopifnot(
+  !anyDuplicated(stageSummary[, stagekeys]))
+
+#Validate summary
+stageSummaryCheck = stageSummary %>%
+  group_by(
+    devstage, resolution, comparison) %>%
+  summarise(
+    anterior = sum(cellPct.ant),
+    posterior = sum(cellPct.post),
+    abundance = sum(meanCellPct),
+    HOX = sum(meanHOXpct),
+    reconstructedDelta = sum(deltaCont),
+    .groups = "drop")
+
+tissueDeltaCheck = pairinfluence %>% #Expected mean tissue level HPI difference
+  distinct(
+    devstage, comparison, sample.ant, sample.post, tissueDelta) %>%
+  group_by(
+    devstage, comparison) %>%
+  summarise(
+    originalDelta = mean(tissueDelta),
+    .groups = "drop")
+
+stageSummaryCheck = stageSummaryCheck %>%
+  left_join(
+    tissueDeltaCheck,
+    by = c("devstage", "comparison")) %>%
+  mutate(
+    difference = reconstructedDelta - originalDelta)
+
+stopifnot(
+  all(abs(stageSummaryCheck$anterior - 100) < 1e-6),
+  all(abs(stageSummaryCheck$posterior - 100) < 1e-6),
+  all(abs(stageSummaryCheck$abundance - 100) < 1e-6),
+  all(abs(stageSummaryCheck$HOX - 100) < 1e-6),
+  all(abs(stageSummaryCheck$difference) < 1e-6))
+
+print(stageSummaryCheck, n = Inf)
+  
+stageabundanceCheck = stageabundance %>%
+  left_join(
+    stageSummary %>% transmute(devstage, resolution, population, comparison, abundance7 = meanCellPct, HOX7 = meanHOXpct),
+    by = stagekeys)
+
+stopifnot(
+  all(abs(stageabundanceCheck$meanCellPct - stageabundanceCheck$abundance7) < 1e-6),
+  all(abs(stageabundanceCheck$meanHOXpct - stageabundanceCheck$HOX7) < 1e-6))
+
+
+#Restructure within stage metrics
+stagecols = setdiff(names(stageSummary), c(intkeys, "devstage", "populationLabel"))
+stagewide = stageSummary %>%
+  filter(
+    resolution %in% c("lineage", "broad")) %>%
+  pivot_wider(
+    id_cols = all_of(intkeys),
+    names_from = devstage,
+    values_from = all_of(stagecols),
+    names_glue = "{.value}_{devstage}")
+
+#Add instrinsic cross stage concordance
+intrinsiccon = concordance %>%
+  filter(
+    resolution %in% c("lineage", "broad")) %>%
+  pivot_wider(
+    id_cols = all_of(intkeys),
+    names_from = geneset,
+    values_from = c(rho, pearson, agreement, nPairs, nGenes),
+    names_glue = "intrinsic_{geneset}_{.value}")
+
+#Add LOPO cross stage concordance
+lopoconwide = crossinfluence %>%
+  pivot_wider(
+    id_cols = all_of(intkeys),
+    names_from = geneset,
+    values_from = c(LOPOrho, LOPOpearson, LOPOagreement, rho.original, rho.LOPO, pearson.original, 
+                    pearson.LOPO, agreement.original, agreement.LOPO, nGenes),
+    names_glue = "LOPO_{geneset}_{.value}")
+
+#Validate identifiers
+for(tab in list(stagewide, intrinsiccon, lopoconwide)) {
+  
+  stopifnot(!anyDuplicated(tab[, intkeys]))
+  
+}
+
+#Integrate everything
+crossSummary = stagewide %>%
+  full_join(
+    intrinsiccon,
+    by = intkeys) %>%
+  full_join(
+    lopoconwide,
+    by = intkeys) %>%
+  arrange(
+    resolution, comparison, population)
+
+stopifnot(
+  !anyDuplicated(crossSummary[, intkeys]))
+
+print(crossSummary %>% 
+        dplyr::select(
+          resolution, comparison, population, meanCellPct_adult, meanCellPct_embryo, intrinsic_HOX_rho, LOPO_HOX_LOPOrho), 
+      n = Inf)
 
 
 
