@@ -3186,7 +3186,7 @@ stageSummary = paircomplete %>%
   group_by(
     devstage, resolution, comparison, population, populationLabel) %>%
   summarise(
-    totalPiars = n(),
+    totalPairs = n(),
     nPairsRemoved = sum(meanCellPct > 0),
     across(
       all_of(contributionmetrics),
@@ -3325,8 +3325,317 @@ print(crossSummary %>%
       n = Inf)
 
 
+###Generating heatmaps for integrated panel
+
+#Setting metric groups
+stagegroups = list( #Within stage
+  
+  "Relative abundance and HOX contribution" = c(
+    cellPct.ant = "Anterior abundance (%)",
+    cellPct.post = "Posterior abundance (%)",
+    meanCellPct = "Mean abundance (%)",
+    meanHOXpct = "Mean HOX contribution (%)"),
+  
+  "HOX enrichment" = c(
+    meanHOXenrichment = "HOX enrichment (fold)"),
+  
+  "Intrinsic posteriority" = c(
+    popDeltaHPI = "Population Delta HPI"),
+  
+  "Intrinsic collinearity" = c(
+    popRho = "Population collinearity rho"),
+  
+  "Intrinsic spatial gradient" = c(
+    popSlope = "Population collinearity slope"),
+  
+  "Additive HPI contribution" = c(
+    deltaCont = "Delta HPI contribution"),
+  
+  "LOPO HPI" = c(
+    LOPOeffect = "LOPO HPI effect"),
+  
+  "LOPO collinearity" = c(
+    LOPOrho = "LOPO collinearity rho"),
+  
+  "LOPO spatial gradient" = c(
+    LOPOslope = "LOPO collinearity slope"))
+
+crossgroups = list(#Cross stage
+  
+  "Intrinsic cross-stage correlation" = c(
+    intrinsic_HOX_rho = "HOX Spearman",
+    intrinsic_HOX_pearson = "HOX Pearson",
+    intrinsic_SPGs_rho = "SPG Spearman",
+    intrinsic_SPGs_pearson = "SPG Pearson",
+    intrinsic_SPGs_noHOX_rho = "Non-HOX SPG Spearman",
+    intrinsic_SPGs_noHOX_pearson = "Non-HOX SPG Pearson"),
+  
+  "Intrinsic directional agreement" = c(
+    intrinsic_HOX_agreement = "HOX agreement",
+    intrinsic_SPGs_agreement = "SPG agreement",
+    intrinsic_SPGs_noHOX_agreement = "Non-HOX SPG agreement"),
+  
+  "LOPO cross-stage correlation" = c(
+    LOPO_HOX_LOPOrho = "HOX LOPO Spearman",
+    LOPO_HOX_LOPOpearson = "HOX LOPO Pearson",
+    LOPO_SPGs_LOPOrho = "SPG LOPO Spearman",
+    LOPO_SPGs_LOPOpearson = "SPG LOPO Pearson",
+    LOPO_SPGs_noHOX_LOPOrho = "Non-HOX SPG LOPO Spearman",
+    LOPO_SPGs_noHOX_LOPOpearson = "Non-HOX SPG LOPO Pearson"),
+  
+  "LOPO directional agreement" = c(
+    LOPO_HOX_LOPOagreement = "HOX LOPO agreement",
+    LOPO_SPGs_LOPOagreement = "SPG LOPO agreement",
+    LOPO_SPGs_noHOX_LOPOagreement = "Non-HOX SPG LOPO agreement"))
+
+combinedstagegroups = lapply(stagegroups, function(x) {
+  
+  setNames(
+    as.vector(rbind(paste(unname(x), "- embryo"),
+                    paste(unname(x), "- adult"))),
+    as.vector(rbind(paste0(names(x), "_embryo"),
+                    paste0(names(x), "_adult"))))
+  
+})
+
+combinedgroups = c(combinedstagegroups, crossgroups)
+
+#Get limits for all groups
+getGroupMax = function(data, groups) {
+  
+  sapply(groups, function(x) {
+    
+    cols = intersect(names(x), names(data))
+    maxval = max(c(0, abs(unlist(data[, cols, drop = FALSE]))), na.rm = TRUE)
+    
+    if(!is.finite(maxval) || maxval == 0) maxval = 1
+    maxval
+    
+  })
+  
+}
+
+groupmax = c(
+  getGroupMax(stageSummary, stagegroups),
+  getGroupMax(crossSummary, crossgroups)
+)
 
 
+#Set up plotting function
+plotPopulationIntegrated = function(data, groups, plottitle) {
+  
+  poplevels = unique(as.character(data$plotPopulation))
+  poplevels = poplevels[order(
+    poplevels == "Excluded / unassigned",
+    suppressWarnings(as.numeric(sub(" .*", "", poplevels))),
+    poplevels)]
+  
+  stopifnot(!anyDuplicated(data$plotPopulation))
+  
+  popintplots = list()
+  plotheights = c()
+  
+  for(g in names(groups)) {
+    
+    metrics = groups[[g]]
+    
+    for(m in setdiff(names(metrics), names(data))) {data[[m]] = NA_real_}
+    
+    #Get heatmap data
+    heatdata = data %>% 
+      dplyr::select(
+        plotPopulation, all_of(names(metrics))) %>%
+      pivot_longer(
+        cols = -plotPopulation,
+        names_to = "metric",
+        values_to = "value") %>%
+      mutate(
+        value = ifelse(is.finite(value), value, NA_real_),
+        metric = factor(metric, levels = rev(names(metrics)), labels = rev(unname(metrics))),
+        plotPopulation = factor(plotPopulation, levels = poplevels),
+        fillvalue = value,
+        label = ifelse(is.na(value), "", formatC(value, digits = 3, format = "fg")))
+    
+    maxval = groupmax[[g]]
+    
+    #Specify colors
+    if(g == "Relative abundance and HOX contribution") {
+      
+      fills = scale_fill_gradient(
+        low = "white",
+        high = "#AD002A",
+        limits = c(0,100),
+        na.value = "grey30",
+        name = "%")
+      
+      heatdata$strength = heatdata$value / 100
+      
+    } else if (g == "HOX enrichment") {
+      
+      heatdata$fillvalue = log2(pmin(pmax(heatdata$value, 1/8), 8)) #Cape colour intensity at 1/8th and 8 fold
+      
+      fills = scale_fill_gradient2(
+        low = "#001158",
+        mid = "white",
+        high = "#AD002A",
+        midpoint = 0,
+        limits = c(-3, 3),
+        breaks = c(-3, -1, 0, 1, 3),
+        labels = c("<=0.125", "0.5", "1", "2", ">=8"),
+        na.value = "grey30",
+        name = "Fold")
+      
+      heatdata$strength = abs(heatdata$fillvalue) / 3
+      
+    } else if (g %in% c("Intrinsic collinearity", "Intrinsic cross-stage correlation")) {
+      
+      fills = scale_fill_gradient2(
+        low = "#001158",
+        mid = "white",
+        high = "#AD002A",
+        midpoint = 0,
+        limits = c(-1, 1),
+        na.value = "grey30",
+        name = "Correlation")
+      
+      heatdata$strength = abs(heatdata$value)
+      
+    } else if (g == "Intrinsic directional agreement") {
+      
+      fills = scale_fill_gradient2(
+        low = "#001158",
+        mid = "white",
+        high = "#AD002A",
+        midpoint = 50,
+        limits = c(0, 100),
+        na.value = "grey30",
+        name = "%")
+      
+      heatdata$strength = abs(heatdata$value - 50) / 50
+      
+    } else {
+      
+      fills = scale_fill_gradient2(
+        low = "#001158",
+        mid = "white",
+        high = "#AD002A",
+        midpoint = 0,
+        limits = c(-maxval, maxval),
+        na.value = "grey30",
+        name = ifelse(g == "LOPO directional agreement", "pp", "Effect"))
+      
+      heatdata$strength = abs(heatdata$value) / maxval
+      
+    }
+    
+    #Adjust text col for dark tiles
+    heatdata$textcolor = ifelse(!is.na(heatdata$strength) & heatdata$strength > 0.65, "white", "black")
+    
+    #Generate heatmaps
+    popintheat = ggplot(heatdata,
+                        aes(x = plotPopulation, y = metric, fill = fillvalue)) +
+      geom_tile(
+        color = "white") +
+      geom_text(
+        aes(label = label, color = textcolor),
+        size = 2.5) +
+      scale_color_identity() +
+      scale_x_discrete(
+        drop = FALSE) +
+      fills +
+      labs(
+        title = g,
+        x = NULL,
+        y = NULL) +
+      theme_bw() +
+      theme(
+        axis.text.x = element_blank(),
+        axis.ticks = element_blank(),
+        panel.grid = element_blank(),
+        plot.title = element_text(size = 11))
+    
+    popintplots[[g]] = popintheat
+    plotheights[g] = length(metrics) + 1.5
+    
+  }
+  
+  #Show pop labels on bottom
+  last = length(popintplots)
+  popintplots[[last]] = popintplots[[last]] + 
+    theme(
+      axis.text.x = element_text(angle = 45, hjust = 1))
+  
+  #Combine plots
+    wrap_plots(
+      popintplots,
+      ncol = 1,
+      heights = plotheights) +
+    plot_annotation(
+      title = plottitle,
+      caption = paste(
+        "Grey = unavailable or undefined.",
+        "Positive LOPO effects indicate a reduction",
+        "in the corresponding metric after removal"))
+  
+}
 
+#Generate the celltype figure
+for(s in c("embryo", "adult")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    plotdata = stageSummary %>%
+      filter(
+        devstage == s,
+        resolution == "celltype",
+        comparison == c) %>%
+      mutate(
+        plotPopulation = as.character(populationLabel))
+    
+    if(nrow(plotdata) == 0) next
+    
+    popintplot = plotPopulationIntegrated(plotdata, stagegroups, paste0("Integrated population contribution - ", s, " - ", c))
+    
+    ggsave(file.path(popintDir, paste0("integrated_contribution_celltype_", s, "_", c, ".pdf")), 
+           popintplot, width = max(12, nrow(plotdata) * 1.1 + 5), height = 20, limitsize = FALSE)
+    
+  }
+  
+}
 
+#Generate lineage and broad figures
+for(i in c("lineage", "broad")) {
+  
+  for(c in c("Limb", "Skin")) {
+    
+    plotdata = crossSummary %>%
+      filter(
+        resolution == i,
+        comparison == c) %>%
+      mutate(
+        plotPopulation = as.character(population))
+    
+    if(nrow(plotdata) == 0) next
+    
+    popintplot = plotPopulationIntegrated(plotdata, combinedgroups, paste0("Integrated population contribution and conservation - ", i, " - ", c))
+    
+    ggsave(file.path(popintDir, paste0("integrated_contribution_", i, "_", c, ".pdf")),
+           popintplot, width = max(12, nrow(plotdata) * 1.1 + 5), height = 32, limitsize = FALSE)
+    
+  }
+  
+}
 
+#Save integrated results
+saveRDS(stageSummary, file.path(objDir, "crossstage_integrated_stage_contribution.rds"))
+saveRDS(crossSummary, file.path(objDir, "crossstage_integrated_population_contribution.rds"))
+write.xlsx(list(
+  Within_stage = stageSummary,
+  Cross_stage = crossSummary,
+  Celltype = stageSummary %>% filter(resolution == "celltype"),
+  Lineage = stageSummary %>% filter(resolution == "lineage"),
+  Broad = stageSummary %>% filter(resolution == "broad"),
+  Pair_level = paircomplete,
+  Validation = stageSummaryCheck,
+  Abundance_validation = stageabundanceCheck),
+  file.path(popintDir, "integrated_population_contribution.xlsx"))
