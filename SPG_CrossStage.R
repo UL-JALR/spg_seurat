@@ -102,6 +102,10 @@ hoxcpmDir = file.path(crossDir, "HOX_CPM")
 if (!dir.exists(hoxcpmDir)) {
   dir.create(hoxcpmDir, recursive = TRUE)}
 
+matchedDir = file.path(crossDir, "MatchedConcordance")
+if (!dir.exists(matchedDir)) {
+  dir.create(matchedDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -3100,6 +3104,7 @@ write.xlsx(list(Pair_influence = pairinfluence, Cross_influence = crossinfluence
 
 
 ###Combine population metrics into large informative integrated comparison figures
+message("====== Creating integrated panels ======")
 
 #Set identifiers
 stagekeys = c("devstage", "resolution", "population", "comparison")
@@ -3755,7 +3760,7 @@ for(s in c("embryo", "adult")) {
   cpmbar = ggplot(plotdata,
                   aes(x = tissue, y = meanCPM, fill = gene)) +
     geom_col(
-      width = 0.6,
+      width = 0.3,
       position = position_stack(reverse = TRUE)) +
     scale_fill_manual(
       values = indivhoxcols,
@@ -3770,21 +3775,23 @@ for(s in c("embryo", "adult")) {
       y = ifelse(s == "adult", "Mean CPM", "CPM"),
       fill = "HOX gene") +
     guides(
-      fill = guide_legend(ncol = 2)) + 
+      fill = guide_legend(ncol = 2, nrow = 21)) + 
     theme_bw() +
     theme(
       panel.grid.major.x = element_blank(),
-      panel.grid.minor.x = element_blank())
+      panel.grid.minor.x = element_blank(),
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor.y = element_blank())
   
   #Plot relative CPM
   relacpmbar = ggplot(plotdata,
                       aes(x = tissue, y = relativeCPM, fill = gene)) +
     geom_col(
-      width = 0.6,
+      width = 0.3,
       position = position_stack(reverse = TRUE)) +
     geom_text(
       data = cpmlabels,
-      aes(x = tissue, y = 103, label = paste0(round(totalHOXCPM, 1), " CPM")),
+      aes(x = tissue, y = 103, label = paste0(scales::comma(totalHOXCPM, accuracy = 0.1), " CPM")),
       inherit.aes = FALSE,
       size = 3,
       fontface = "bold") + 
@@ -3805,16 +3812,17 @@ for(s in c("embryo", "adult")) {
       fill = "HOX gene"
     ) +
     guides(
-      fill = guide_legend(ncol = 2)) + 
+      fill = guide_legend(ncol = 2, nrow = 21)) + 
     theme_bw() +
     theme(
       panel.grid.major.x = element_blank(),
-      panel.grid.minor.x = element_blank())
+      panel.grid.minor.x = element_blank(),
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor.y = element_blank())
   
   #Save
   ggsave(file.path(hoxcpmDir, paste0(s, "_HOX_stacked_CPM.pdf")), cpmbar, width = 10, height = 8)
   ggsave(file.path(hoxcpmDir, paste0(s, "_HOX_relative_CPM.pdf")), relacpmbar, width = 10, height = 8)
-  
   
 }
 
@@ -3822,3 +3830,172 @@ for(s in c("embryo", "adult")) {
 saveRDS(tissuehoxcpm, file.path(objDir, "crossstage_tissue_HOX_CPM.rds"))
 write.xlsx(list(Sample_CPM = hoxcpm, Tissue_mean_CPM = tissuehoxcpm, Validation = hoxcpmcheck),
            file.path(hoxcpmDir, "tissue_HOX_CPM.xlsx"))
+
+
+
+###Received instruction to include a robustness check as well to assess whether differences identified in the integrated panels
+###Was the result of a biological or technical effect
+matchresolutions = c("tissue", "lineage", "broad")
+matchkeys = c("resolution", "population", "comparison", "gene")
+matchcompkeys = c("resolution", "population", "comparison")
+
+#Get eligible genes
+matcheligible = generanks %>%
+  filter(
+    resolution %in% matchresolutions,
+    geneset %in% c("HOX", "SPGs_noHOX")) %>%
+  mutate(
+    gene = as.character(gene),
+    population = as.character(population)) %>%
+  dplyr::select(
+    resolution, population, comparison, gene, geneset, adultFC, embryoFC)
+
+stopifnot(
+  !anyDuplicated(matcheligible[, matchkeys]))
+
+matchfeatureslist = list()
+
+for(s in c("embryo", "adult")) {
+  
+  message("Working on ", s)
+  
+  #Load post QC Seurat object
+  matchUM = readRDS(file.path(objDir, paste0(s, "_UM.rds")))
+  matchUM = JoinLayers(matchUM, assay = "RNA")
+  
+  #Set annotations
+  anno = parms[[paste0(s, "_annotation")]]
+  linLookup = setNames(sapply(anno, function(x) x$lineage), sub("^clus", "", names(anno)))
+  broadLookup = setNames(sapply(anno, function(x) x$broad_lineage), sub("^clus", "", names(anno)))
+  matchUM$lineage = unname(linLookup[as.character(matchUM$seurat_clusters)])
+  matchUM$broad = unname(broadLookup[as.character(matchUM$seurat_clusters)])
+  
+  stopifnot(
+    !anyNA(matchUM$lineage),
+    !anyNA(matchUM$broad))
+  
+  cellmeta = matchUM[[]]
+  matchcounts = LayerData(matchUM, assay = "RNA", layer = "counts")
+  
+  for(i in matchresolutions) {
+    
+   message("Getting matching characteristics for ", s, " - ", i) 
+    
+    #Load data
+    if(i == "tissue") {
+      matchFC = readRDS(file.path(objDir, paste0(s, "_geneFC.rds"))) %>%
+        mutate(
+          population = "Whole tissue",
+          group.ant = sample.ant,
+          group.post = sample.post)
+      
+      matchmeta = readRDS(file.path(objDir, paste0(s, "_posteriority.rds"))) %>%
+        transmute(
+          sample, 
+          group = sample,
+          population = "Whole tissue") %>%
+        left_join(
+          cellmeta %>% 
+            dplyr::count(sample, name = "nCells"), 
+          by = "sample")
+      
+      matchbulk = readRDS(file.path(objDir, paste0(s, "_sample_aggregated.rds")))
+    } else {
+      matchFC = readRDS(file.path(objDir, paste0(s, "_geneFC_", i, ".rds")))
+      matchmeta = readRDS(file.path(objDir, paste0(s, "_", i, "_metadata.rds")))
+      matchbulk = readRDS(file.path(objDir, paste0(s, "_", i, "_aggregated.rds")))
+    }
+    
+    #Filter
+    matchFC = matchFC %>%
+      mutate(
+        resolution = i,
+        gene = as.character(gene),
+        population = as.character(population)) %>%
+      semi_join(
+        matcheligible,
+        by = matchkeys)
+    
+    if(nrow(matchFC) == 0) next
+    
+    matchgenes = unique(as.character(matchFC$gene))
+    matchgroups = unique(c(
+      as.character(matchFC$group.ant),
+      as.character(matchFC$group.post)))
+    
+    stopifnot( #Check
+      all(matchgenes %in% rownames(matchcounts)),
+      all(matchgenes %in% rownames(matchbulk)),
+      all(matchgroups %in% matchmeta$group),
+      all(matchgroups %in% colnames(matchbulk)))
+    
+    detectlist = list()
+    
+    for(g in matchgroups) {
+      
+      groupmeta = matchmeta %>%
+        filter(
+          group == g)
+      
+      stopifnot(nrow(groupmeta) == 1)
+      
+      if(i == "tissue") {
+        groupcells = rownames(cellmeta)[cellmeta$sample == groupmeta$sample]
+      } else {
+        groupcells = rownames(cellmeta)[cellmeta$sample == groupmeta$sample & cellmeta[[i]] == groupmeta$population]
+      }
+      
+      stopifnot( #Check
+        length(groupcells) == groupmeta$nCells,
+        length(groupcells) > 0)
+      
+      groupcounts = as(matchcounts[matchgenes, groupcells, drop = FALSE], "dgCMatrix")
+      
+      stopifnot( #Check vs existing pseudobulk counts
+        all(abs(Matrix::rowSums(groupcounts) - matchbulk[matchgenes, g]) < 1e-6))
+      
+      detectlist[[g]] = data.frame(
+        gene = matchgenes,
+        group = g,
+        detection = Matrix::rowSums(groupcounts > 0) / length(groupcells))
+      
+    }
+    
+    detectiondata = bind_rows(detectlist)
+    
+    #Combine expression and detection characteristics
+    matchfeatureslist[[paste0(s, "_", i)]] = matchFC %>%
+      left_join(
+        detectiondata %>%
+          dplyr::rename(
+            group.ant = group,
+            detect.ant = detection),
+        by = c("gene", "group.ant")) %>%
+      left_join(
+        detectiondata %>%
+          dplyr::rename(
+            group.post = group,
+            detect.post = detection),
+        by = c("gene", "group.post")) %>%
+      group_by(
+        resolution, population, comparison, gene) %>%
+      summarise(
+        meanCPM = mean((CPM.ant + CPM.post) / 2),
+        detection = mean((detect.ant + detect.post) / 2),
+        meanFC = mean(log2FC),
+        .groups = "drop") %>%
+      mutate(
+        devstage = s)
+    
+    rm(matchbulk, groupcounts, detectiondata, detectlist) #Remove to reduce memory strain
+    gc()
+    
+  }
+  
+  rm(matchUM, matchcounts, cellmeta) #Remove to reduce memory strain
+  gc()
+  
+}
+
+matchfeatures = bind_rows(matchfeatureslist)
+
