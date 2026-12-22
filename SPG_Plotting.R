@@ -1050,7 +1050,7 @@ plotfunc = function(devstage) {
       mutate(population = as.character(.data[[i]])) %>%
       group_by(sample, tissue, individual, population) %>%
       summarise(nCells = n(), .groups = "drop") %>%
-      filter(nCells >= minCells, population != "Unassigned")
+      filter(nCells >= minCells, !population %in% c("Unassigned", "Unresolved"))
     popmeta$group = paste0("pb", seq_len(nrow(popmeta)))
     
     cellgroup = UM[[]] %>%
@@ -2725,7 +2725,7 @@ plotfunc = function(devstage) {
 # ##########All cells - muscle
 # 
 # #Getting data
-# pc.stdev.percentage = UMpcaM[["pca"]]@stdev / sum(UMpcaM[["pca"]]@stdev) * 100 #Find standard deviation for each PC
+# pc.stdev.percentage = UMpcaM[["pca"]]@stdev^2 / sum(UMpcaM[["pca"]]@stdev^2) * 100 #Find standard deviation for each PC
 # cumu.percentage = cumsum(pc.stdev.percentage) #Find cumulative percentages for PCs
 # co1 = which(cumu.percentage > 90 & pc.stdev.percentage < 5)[1] #Find PCs representing cumulative percent >90% and less than 5% associated with the single PC
 # co1 #List PC
