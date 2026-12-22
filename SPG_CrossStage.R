@@ -98,6 +98,10 @@ popintDir = file.path(crossDir, "IntegratedContribution")
 if (!dir.exists(popintDir)) {
   dir.create(popintDir, recursive = TRUE)}
 
+hoxcpmDir = file.path(crossDir, "HOX_CPM")
+if (!dir.exists(hoxcpmDir)) {
+  dir.create(hoxcpmDir, recursive = TRUE)}
+
 geneplotDir = file.path(conDir, "GenePlots")
 if (!dir.exists(geneplotDir)) {
   dir.create(geneplotDir, recursive = TRUE)}
@@ -3639,3 +3643,182 @@ write.xlsx(list(
   Validation = stageSummaryCheck,
   Abundance_validation = stageabundanceCheck),
   file.path(popintDir, "integrated_population_contribution.xlsx"))
+
+
+
+
+###HOX CPM barcharts per anatomical location for both embryo and adult
+#Intended to mimic figure 4 of the manuscript
+#I already do something very similar in SPG_Plotting, but opted to do it again here with the desired
+#cosmetic parameters to ensure I can more easily find the exact figures and associated code since the 
+#stuff in plotting was from quite a while ago.
+hoxcpmlist = list()
+
+for(s in c("embryo", "adult")) {
+  
+  pbulkcpm = readRDS(file.path(objDir, paste0(s, "_sample_aggregated_cpm.rds")))
+  sampmeta = readRDS(file.path(objDir, paste0(s, "_posteriority.rds"))) %>%
+    dplyr::select(
+      sample, tissue, individual) %>%
+    distinct()
+  
+  stopifnot(
+    !anyDuplicated(sampmeta$sample),
+    setequal(colnames(pbulkcpm), sampmeta$sample))
+  
+  hoxgenes = grep("^HOX[ABCD]([1-9]|1[0-3])$", rownames(pbulkcpm), value = TRUE)
+  
+  hoxcpmlist[[s]] = as.data.frame(
+    as.matrix(pbulkcpm[hoxgenes, , drop = FALSE])) %>%
+    tibble::rownames_to_column("gene") %>%
+    pivot_longer(
+      cols = -gene,
+      names_to = "sample",
+      values_to = "CPM") %>%
+    left_join(
+      sampmeta,
+      by = "sample") %>%
+    mutate(
+      devstage = s)
+  
+}
+
+hoxcpm = bind_rows(hoxcpmlist)
+
+#Calculate mean CPM per anotomical location (since adult has 3 replicates)
+tissuehoxcpm = hoxcpm %>%
+  group_by(
+    devstage, tissue, gene) %>%
+  summarise(
+    meanCPM = mean(CPM),
+    sdCPM = ifelse(n() > 1, sd(CPM), NA_real_),
+    nSamples = n(),
+    .groups = "drop") %>%
+  group_by(
+    devstage, tissue) %>%
+  mutate(
+    totalHOXCPM = sum(meanCPM),
+    relativeCPM = (meanCPM / totalHOXCPM) * 100) %>%
+  ungroup()
+
+#Validate
+hoxcpmcheck = tissuehoxcpm %>%
+  group_by(
+    devstage, tissue) %>%
+  summarise(
+    nSamples = dplyr::first(nSamples),
+    nGenes = n(),
+    totalCPM = sum(meanCPM),
+    relativeTotal = sum(relativeCPM),
+    .groups = "drop")
+
+stopifnot(
+  all(is.finite(hoxcpm$CPM)),
+  all(hoxcpm$CPM >= 0),
+  all(hoxcpmcheck$totalCPM > 0),
+  all(abs(hoxcpmcheck$relativeTotal - 100) < 1e-6))
+
+print(hoxcpmcheck, n = Inf) #Should all be 100
+
+#Set order and colors
+hoxorder = unique(tissuehoxcpm$gene)
+hoxorder = hoxorder[order(substr(hoxorder, 4, 4), as.numeric(sub("^HOX[ABCD]", "", hoxorder)))]
+tissuehoxcpm$gene = factor(tissuehoxcpm$gene, levels = hoxorder)
+
+indivhoxcols = c(
+  setNames(colorRampPalette(c("#E6D8BC", "#AA7A2C"), space = "Lab")(13), paste0("HOXA", 1:13)),
+  setNames(colorRampPalette(c("#B6C0D5", "#233672"), space = "Lab")(13), paste0("HOXB", 1:13)),
+  setNames(colorRampPalette(c("#BCCDB5", "#315427"), space = "Lab")(13), paste0("HOXC", 1:13)),
+  setNames(colorRampPalette(c("#EEB5B5", "#CC2127"), space = "Lab")(13), paste0("HOXD", 1:13))
+)
+
+#Generate barplots
+for(s in c("embryo", "adult")) {
+  
+  plotdata = tissuehoxcpm %>%
+    filter(
+      devstage == s)
+  
+  if(s == "adult") {
+    plotdata$tissue = factor(plotdata$tissue, levels = c("Neck", "Bicep", "LowBack", "Thigh", "Uropygium"))
+  } else {
+    plotdata$tissue = factor(plotdata$tissue, levels = c("EmbUpper", "EmbFore", "EmbLower", "EmbHind"))
+  }
+  
+  #Get total CPM labels
+  cpmlabels = plotdata %>%
+    dplyr::select(
+      tissue, totalHOXCPM) %>%
+    distinct()
+  
+  #Plot absolute CPM
+  cpmbar = ggplot(plotdata,
+                  aes(x = tissue, y = meanCPM, fill = gene)) +
+    geom_col(
+      width = 0.6,
+      position = position_stack(reverse = TRUE)) +
+    scale_fill_manual(
+      values = indivhoxcols,
+      limits = hoxorder,
+      breaks = hoxorder,
+      drop = FALSE) +
+    scale_y_continuous(
+      expand = expansion(mult = c(0, 0.05))) +
+    labs(
+      title = paste0("Tissue level HOX expression - ", s),
+      x = "Anatomical location",
+      y = ifelse(s == "adult", "Mean CPM", "CPM"),
+      fill = "HOX gene") +
+    guides(
+      fill = guide_legend(ncol = 2)) + 
+    theme_bw() +
+    theme(
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor.x = element_blank())
+  
+  #Plot relative CPM
+  relacpmbar = ggplot(plotdata,
+                      aes(x = tissue, y = relativeCPM, fill = gene)) +
+    geom_col(
+      width = 0.6,
+      position = position_stack(reverse = TRUE)) +
+    geom_text(
+      data = cpmlabels,
+      aes(x = tissue, y = 103, label = paste0(round(totalHOXCPM, 1), " CPM")),
+      inherit.aes = FALSE,
+      size = 3,
+      fontface = "bold") + 
+    scale_fill_manual(
+      values = indivhoxcols,
+      limits = hoxorder,
+      breaks = hoxorder,
+      drop = FALSE) +
+    scale_y_continuous(
+      breaks = seq(0, 100, 25),
+      expand = expansion(mult = c(0, 0))) +
+    coord_cartesian(
+      ylim = c(0, 110)) +
+    labs(
+      title = paste0("Relative tissue level HOX expression - ", s),
+      x = "Anatomical location",
+      y = "Relative HOX expression (%)",
+      fill = "HOX gene"
+    ) +
+    guides(
+      fill = guide_legend(ncol = 2)) + 
+    theme_bw() +
+    theme(
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor.x = element_blank())
+  
+  #Save
+  ggsave(file.path(hoxcpmDir, paste0(s, "_HOX_stacked_CPM.pdf")), cpmbar, width = 10, height = 8)
+  ggsave(file.path(hoxcpmDir, paste0(s, "_HOX_relative_CPM.pdf")), relacpmbar, width = 10, height = 8)
+  
+  
+}
+
+#Save underlying data
+saveRDS(tissuehoxcpm, file.path(objDir, "crossstage_tissue_HOX_CPM.rds"))
+write.xlsx(list(Sample_CPM = hoxcpm, Tissue_mean_CPM = tissuehoxcpm, Validation = hoxcpmcheck),
+           file.path(hoxcpmDir, "tissue_HOX_CPM.xlsx"))
