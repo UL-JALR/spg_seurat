@@ -58,6 +58,10 @@ plottingDir = file.path(outdir, "FinalPlots")
 if (!dir.exists(plottingDir)) {
   dir.create(plottingDir, recursive = TRUE)}
 
+objDir = file.path(outdir, "SeuratOBJs")
+if (!dir.exists(objDir)) {
+  dir.create(objDir, recursive = TRUE)}
+
 withinDir = file.path(plottingDir, "WithinStage")
 if (!dir.exists(withinDir)) {
   dir.create(withinDir, recursive = TRUE)}
@@ -1466,6 +1470,57 @@ plotfunc = function(devstage) {
 
 
   
+  #Additional analyses using existing pseudobulk data
+  withinresolutions = c("tissue", "celltype", "lineage", "broad")
+  
+  #Retrieve previously calculated pseudobulks function
+  getWithinPB = function(resolution) {
+    
+    if(resolution == "tissue") {
+      counts = pbulk
+      meta = sampmeta %>%
+        mutate(
+          group = sample,
+          population = "Whole tissue")
+    } else {
+      counts = readRDS(file.path(objDir, paste0(prefix, resolution, "_aggregated.rds")))
+      meta = readRDS(file.path(objDir, paste0(prefix, resolution, "_metadata.rds")))
+    }
+    meta = as.data.frame(meta)
+    
+    stopifnot(
+      !anyDuplicated(meta$group),
+      !anyDuplicated(colnames(counts)),
+      setequal(meta$group, colnames(counts)))
+    
+    meta = meta[match(colnames(counts), meta$group), ]
+    rownames(meta) = meta$group
+    
+    stopifnot(
+      identical(rownames(meta), colnames(counts)))
+    
+    return(list(counts = counts, meta = meta))
+    
+  }
+  
+  #Function to calculate log transformed CPM
+  getLogCPM = function(counts) {
+    
+    totals = colSums(counts)
+    
+    stopifnot(
+      all(totals > 0))
+    
+    cpm = sweep(counts, MARGIN = 2, STATS = totals, FUN = "/") * 1e6
+    
+    log2(as.matrix(cpm) + 1)
+    
+  }
+  
+  ###Pseudobulk integration correlation heatmaps
+  
+  
+  
 }
 
 
@@ -1511,161 +1566,7 @@ plotfunc = function(devstage) {
 # 
 # 
 # 
-# #Also making a dotplot that includes all five tissues, to avoid having 150 colums only including cell types present in all tissues
-# # Five = UM
-# # Five$cluster_tissue = paste(as.character(Idents(Five)), Five$tissue, sep = "__")
-# # dp5 = DotPlot(Five, features = HOXgenes, group.by = "cluster_tissue")
-# # data5 = dp5@data %>%
-# #   mutate(
-# #     tissue = sub("^\\d+__([A-Za-z]{2}).*$", "\\1", id),
-# #     cluster = sub("^(\\d+).*", "\\1", id),
-# #     celltype = annLookup[as.character(cluster)],
-# #     tag = paste(celltype, tissue, sep = "_"),
-# #     status = case_when(
-# #       pct.exp > 0 ~ "Expressed",
-# #       is.na(avg.exp.scaled) ~ "Cluster/gene not present in tissue",
-# #       TRUE ~ "Not expressed")
-# #   ) %>%
-# #   group_by(cluster) %>%
-# #   filter(n_distinct(tissue) == n_distinct(Five$tissue)) %>%
-# #   ungroup() 
-# # 
-# # 
-# # #tagsALL = orderTags(data5$tag)
-# # #data5$tag = factor(data5$tag, levels = tagsALL)
-# # 
-# # alltagorder = c("Bi","Th","Ne","Lo","Ur")
-# # ALLorder = data5 %>%
-# #   distinct(tag) %>%
-# #   mutate(
-# #     ct = str_extract(tag, "^\\d+") |> as.numeric(),
-# #     ts = sub(".*_","", tag)
-# #   ) %>%
-# #   arrange(ct, match(ts, alltagorder)) %>%
-# #   pull(tag)
-# # 
-# # data5$tag = factor(data5$tag, levels = ALLorder)
-# # 
-# # 
-# # Allverticals = seq(5.5, length(unique(data5$tag)), by = 5)
-# # 
-# # dotfive = ggplot(data5,
-# #        aes(
-# #          x = tag, 
-# #          y = features.plot)
-# # ) +
-# #   geom_point(
-# #     aes(
-# #       size = pct.exp, 
-# #       color = avg.exp.scaled, 
-# #       shape = status),
-# #     stroke = 1
-# #   ) +
-# #   scale_size_continuous(breaks = c(0, 25, 50, 75, 100), #Set 0-100 size scale for Michael
-# #                         limits = c(0,100),
-# #                         range = c(1.5, 9),
-# #                         name = "% of cells expressing") +
-# #   scale_color_gradient(low = "lightgrey", 
-# #                        high = "red",
-# #                        name = "Z-scaled expression (log2FC)") +
-# #   scale_shape_manual(values =
-# #                        c('Expressed' = 16,
-# #                          'Not expressed' = 4,
-# #                          'Cluster/gene not present in tissue' = NA),
-# #                      breaks =
-# #                        c('Not expressed'),
-# #                      name = "") + #Michael does not want to include expression shape
-# #   scale_y_discrete(
-# #     limits = rev, 
-# #     drop = FALSE
-# #   ) +
-# #   theme_classic() +
-# #   theme(
-# #     panel.background = element_rect(
-# #       color = "black",
-# #       fill = NA,
-# #       linewidth = 1
-# #     ),
-# #     legend.key = element_rect(fill = NA, color = NA),
-# #     legend.background = element_rect(fill = NA, color = NA)
-# #   ) +
-# #   labs(
-# #     x = "Cluster, cell type, tissue",
-# #     y = "Gene"
-# #   ) +
-# #   guides(
-# #     size = guide_legend(order = 1),
-# #     color = guide_colourbar(order = 2),
-# #     shape = guide_legend(order = 3)
-# #   ) +
-# #   RotatedAxis() +
-# #   geom_vline(
-# #     xintercept = Allverticals, 
-# #     linetype = "solid")
-# # 
-# # ggsave(file.path(plottingDir, "HOX_dotplot_AllTissues.pdf"), dotfive, width = 14, height = 10)
-# 
-# 
-# 
-# 
-# 
-# 
-# 
-# 
-# 
-# 
-# ###Also making heatmaps per tissue since this is included in master file (page 25 also)
-# 
-# 
-# 
-# #NOT VERY NICE, KEEP FOR ADDITIONAL SAMPLES, INCLUDE OR EXCLUDE ACCORDINGLY
-# #Making barplots capturing expression ratio between anterior and posterior, both ways for now, could choose either or set lims
-# #rate = AverageExpression(UM, group.by = "tissue", layer = "data")$RNA
-# #ratioFront = as.data.frame(rate[grep("^HOX", rownames(rate)), ]) %>%
-# #  mutate(
-# #    muscleRatioFront = log2(Bicep / Thigh),
-# #    skinRatioFront = log2(Neck / LowBack)
-# #  ) %>%
-# #  dplyr::select(-c(1:5)) %>%
-# #  rownames_to_column(var = "gene") %>%
-# #  pivot_longer(
-# #    cols = -gene,
-# #    names_to = "group",
-# #    values_to = "ratio"
-# #  ) %>%
-# #  mutate(type = sub("RatioFront", "", group))
-# 
-# #ratioBack = as.data.frame(rate[grep("^HOX", rownames(rate)), ]) %>%
-# #  mutate(
-# #    muscleRatioTail = log2(Thigh / Bicep),
-# #    skinRatioTail = log2(LowBack / Neck)
-# #  ) %>%
-# #  dplyr::select(-c(1:5)) %>%
-# #  rownames_to_column(var = "gene") %>%
-# #  pivot_longer(
-# #    cols = -gene,
-# #    names_to = "group",
-# #    values_to = "ratio"
-# #  ) %>%
-# #  mutate(type = sub("RatioTail", "", group))
-# #
-# #ratioFlvls = orderHOX(ratioFront$gene)
-# #ratioFront$gene = factor(ratioFront$gene, levels = ratioFlvls)
-# #
-# #ratioBlvls = orderHOX(ratioBack$gene)
-# #ratioBack$gene = factor(ratioBack$gene, levels = ratioBlvls)
-# #
-# #
-# #ggplot(ratioFront) +
-# #  geom_col(aes(x = gene, y = ratio, fill = type), position = "dodge") +
-# #  labs(
-# #    title = "Ratio front:back"
-# #  )
-# #ggplot(ratioBack) +
-# #  geom_col(aes(x = gene, y = ratio, fill = type), position = "dodge") +
-# #  labs(
-# #    title = "Ratio back:front")
-# 
+
 # 
 # #################################################
 # #Pseudobulk and volcano plots
